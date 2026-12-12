@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<!--
+═══════════════════════════════════════════════════════════════════════════
+  EASYCUTLIST — CODE MAP  (for fast navigation; line numbers drift, use Ctrl+F on the function name)
+═══════════════════════════════════════════════════════════════════════════
+
+  FILE LAYOUT
+    CSS .................... css/app.css (tokens, layout, mobile @media, print @media)
+    HTML body .............. header → app (left-panel: Run/Save, Panels, Stock, Options) → modals
+    JavaScript ............. everything below the main <script> tag. ALL FUNCTIONS ARE GLOBAL (no modules).
+
+  QUICK JUMP — "I want to change X" → search for this function:
+    Panel diagram (Sr.No, remark, dims drawn on panels) ...... buildSVG
+    PDF export + font handling .............................. doPrint
+    PDF export dialog (modal UI) ............................ id="print-modal"
+    Sticker label export .................................... doExportLabels  (modal id="label-modal")
+    Run optimizer / call API ................................ calculate
+    Build results (sheets, summary, tables) ................. renderResults
+    Add / edit / remove panels .............................. addPanel / updatePanel / removePanel
+    CSV / Excel import ...................................... applyCSV
+    Cut sequence numbering .................................. computeCutSequence
+    Material order PDF / Excel .............................. doExportOrderPDF / doExportOrderExcel
+    Google login / auth ..................................... refreshAuthUI / signInGoogle
+    Razorpay payment ....................................... startPayment / verifyPayment
+    Save / load projects ................................... saveProject / loadProject
+
+  GLOBAL STATE (source of truth — search to find declarations):
+    panelRows, stockRows ... current input rows
+    _lastSheets ............ last optimizer result (used by all exports)
+    profile ................ user/business profile (localStorage)
+    COLORS / PRINT_FILLS / PRINT_STROKES ... per-panel color arrays (screen vs print)
+    API_URL ................ switches localhost ↔ api.easycutlist.com
+    PLAN ................... 'free' | 'pro'
+
+  TWO DIALOGS OFTEN CONFUSED:
+    print-modal  = PDF export (fonts, layout)      → doPrint
+    label-modal  = sticker labels                  → doExportLabels
+
+  INSIDE buildSVG (the area edited most):
+    loop over sheet.placed → remark lookup (panelRows matched by colorIdx) →
+    lbl = srNo + "\n" + remark → font size calc (fs, fsDim) →
+    per-color <style> classes .pcNt (label) / .pcNs (dims) →
+    panel <rect> → width dim (top) → height dim (right, rotated) →
+    LABEL BLOCK: Sr.No + remark stacking (landscape vs portrait) → cut lines
+
+  INSIDE doPrint:
+    read po-*-font inputs → build dynamic print CSS (injects .pcNt/.pcNs font-size !important) →
+    build per-sheet PDF headers → copy .sheet-block outerHTML into new print window → A4 page CSS
+
+  GOTCHAS:
+    • Functions are global — cross-calls depend on it. Don't wrap in modules/IIFEs.
+    • Screen buildSVG auto-sizes fonts by panel; doPrint overrides via !important CSS at print time.
+      Inline font-size on <text> beats non-!important CSS.
+    • Sr.No + remark stacking is fragile (tspan vs separate <text>, baseline, rotation).
+    • panelRows is the source of truth for remark/material lookups inside buildSVG (matched by colorIdx).
+
+  When reporting a bug, NAME THE FUNCTION (e.g. "buildSVG label block") instead of describing vaguely.
+═══════════════════════════════════════════════════════════════════════════
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<script>
+  // Logged-out visitors see the lander. Runs before anything renders.
+  // Stays on the app when: signed in, returning from Google sign-in,
+  // or the visitor chose the app (?app / ?login / ?buy) this visit.
+  (function(){try{
+    var q=location.search, h=location.hash;
+    if(/[?&](app|login|buy|code|error)=/.test(q) || /access_token=|error=/.test(h)){ sessionStorage.setItem('ecl_app','1'); return; }
+    if(sessionStorage.getItem('ecl_app')) return;
+    for(var i=0;i<localStorage.length;i++){ if(/^sb-.+-auth-token$/.test(localStorage.key(i))) return; }
+    location.replace('/welcome.html');
+  }catch(e){}})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EasyCutList — Panel Cut Optimizer</title>
+<meta name="description" content="Free online panel cut list optimizer. Minimize waste, generate cut diagrams and PDF cut plans for wood, plywood, MDF and more.">
+<link rel="canonical" href="https://easycutlist.com">
+<link rel="stylesheet" href="css/app.css?v=1">
+<!-- SheetJS loaded on demand for Excel import -->
+<!-- Supabase JS — for Google login -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- Razorpay Checkout -->
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script src="js/meta-pixel.js"></script>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <div class="logo-icon">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1D1C1D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="2" width="20" height="20" rx="2"/><path d="M2 9h20M9 9v13"/>
+      </svg>
+    </div>
+    <span style="color:#fff">Easy<span style="color:var(--sl-yellow)">CutList</span></span>
+    <nav class="mod-tabs" aria-label="Modules">
+      <button type="button" class="mod-tab active" aria-pressed="true">OPTIMIZER</button>
+      <button type="button" class="mod-tab" id="btn-asm-module" aria-pressed="false" onclick="ASMModule.openASM()">CUTLIST BUILDER</button>
+    </nav>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px">
+    <button class="hdr-btn hdr-btn-new" onclick="newProject()" title="Clear all and start fresh">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+      New Project
+    </button>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px" class="hdr-right">
+    <!-- Auth buttons -->
+    <button class="hdr-btn" onclick="signInGoogle()" id="hdr-signin-btn">
+      <svg width="13" height="13" viewBox="0 0 48 48" style="background:#fff;border-radius:2px;padding:1px">
+        <path fill="#4285F4" d="M44.5 20H24v8.5h11.8C34.7 33.9 30.1 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 5.9 1.1 8.1 2.9l6.4-6.4C34.6 4.1 29.6 2 24 2 11.8 2 2 11.8 2 24s9.8 22 22 22c11 0 21-8 21-22 0-1.3-.2-2.7-.5-4z"/>
+        <path fill="#34A853" d="M6.3 14.7l7 5.1C15.2 16.1 19.2 13 24 13c3.1 0 5.9 1.1 8.1 2.9l6.4-6.4C34.6 6.1 29.6 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+        <path fill="#FBBC05" d="M24 44c5.5 0 10.4-1.9 14-5l-6.5-5.3C29.5 35.1 26.9 36 24 36c-6 0-11.1-3.7-13-9l-7 5.4C7.6 39.7 15.2 44 24 44z"/>
+        <path fill="#EA4335" d="M44.5 20H24v8.5h11.8C34.9 31.2 33 33.5 30.5 35l6.5 5.3C40.9 36.9 44 31 44 24c0-1.3-.2-2.7-.5-4z"/>
+      </svg>
+      Sign in
+    </button>
+    <div id="hdr-user" style="display:none;align-items:center;gap:6px;padding:0 10px;height:28px;color:rgba(255,255,255,.9);font-size:11px;background:rgba(255,255,255,.08);border-radius:4px">
+      <span id="hdr-user-email" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">user@example.com</span>
+      <span id="hdr-user-plan" style="background:rgba(236,178,46,.2);color:#ECB22E;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:900;letter-spacing:.5px">FREE</span>
+    </div>
+    <button class="hdr-btn" onclick="signOut()" id="hdr-signout-btn" style="display:none;padding:0 8px" title="Sign out">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+    </button>
+    <button id="hdr-upgrade-btn" onclick="showUpgrade()" style="display:none;background:linear-gradient(135deg,#ECB22E,#D6A128);color:#1D1C1D;border:none;border-radius:5px;padding:6px 14px;font-weight:900;font-size:12px;cursor:pointer;font-family:var(--sans);letter-spacing:.3px;box-shadow:0 2px 6px rgba(236,178,46,.4);transition:all .15s" onmouseover="this.style.transform='scale(1.04)'" onmouseout="this.style.transform=''">
+      ⭐ UPGRADE
+    </button>
+    <button id="mob-menu-btn" onclick="toggleMobNav()" title="Menu" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:5px;padding:5px 9px;font-size:15px;cursor:pointer">☰</button>
+  </div>
+</header>
+
+<!-- Mobile nav drawer -->
+<div id="mob-nav" onclick="if(event.target===this)toggleMobNav()">
+  <div id="mob-nav-inner">
+    <button class="mob-nav-item" onclick="openProjects();toggleMobNav()">📁 My Projects</button>
+    <button class="mob-nav-item" onclick="openClients();toggleMobNav()">👥 Clients</button>
+    <button class="mob-nav-item" onclick="openPriceBook();toggleMobNav()">📖 Price Book</button>
+    <button class="mob-nav-item" onclick="openProfile();toggleMobNav()">👤 My Profile</button>
+    <button class="mob-nav-item" onclick="ASMModule.openASM();toggleMobNav()" style="color:var(--sl-yellow)">🔧 ASM Module</button>
+    <button class="mob-nav-item" onclick="newProject();toggleMobNav()">➕ New Project</button>
+        <button class="mob-nav-item" onclick="openFAQ();toggleMobNav()">❓ FAQs</button>
+    <div style="height:1px;background:rgba(255,255,255,.1);margin:8px 0"></div>
+    <button class="mob-nav-item" id="mob-signin-btn" onclick="signInGoogle();toggleMobNav()" style="display:none">🔐 Sign In</button>
+    <button class="mob-nav-item" id="mob-signout-btn" onclick="signOut();toggleMobNav()" style="display:none">🚪 Sign Out</button>
+    <button class="mob-nav-item" id="mob-upgrade-btn" onclick="openPricing();toggleMobNav()" style="color:var(--sl-yellow)">⭐ Upgrade to Pro</button>
+  </div>
+</div>
+
+<div class="app">
+<div class="left-panel">
+
+  <div class="sticky-toolbar">
+  <!-- Top action bar: RUN + SAVE -->
+  <div style="display:grid;grid-template-columns:2fr 1fr 2fr;gap:0;border-bottom:1px solid rgba(255,255,255,.1)">
+    <button onclick="calculate()" style="background:#ECB22E;color:#1D1C1D;border:none;border-right:1px solid rgba(0,0,0,.15);padding:10px 6px;font-weight:900;font-size:13px;cursor:pointer;font-family:var(--sans);letter-spacing:.3px;transition:background .15s" onmouseover="this.style.background='#D6A128'" onmouseout="this.style.background='#ECB22E'">
+      RUN
+    </button>
+    <button onclick="openReview()" style="background:rgba(255,255,255,.08);color:rgba(255,255,255,.85);border:none;border-right:1px solid rgba(255,255,255,.08);padding:10px 4px;font-weight:900;font-size:11px;cursor:pointer;font-family:var(--sans);letter-spacing:.5px;transition:background .15s" onmouseover="this.style.background='rgba(255,255,255,.18)'" onmouseout="this.style.background='rgba(255,255,255,.08)'">
+      REVIEW
+    </button>
+    <button onclick="openSaveProject()" style="background:#ECB22E;color:#1D1C1D;border:none;padding:10px 6px;font-weight:900;font-size:13px;cursor:pointer;font-family:var(--sans);letter-spacing:.3px;transition:background .15s" onmouseover="this.style.background='#D6A128'" onmouseout="this.style.background='#ECB22E'">
+      SAVE PROJECT
+    </button>
+  </div>
+
+  <!-- Panels section -->
+    <div class="sec-head" style="padding:12px 16px 8px">
+      <div class="sec-title">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:.7"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+        Panels to Cut
+      </div>
+      <div class="sec-actions">
+        <button class="btn-csv" onclick="openCSV('panels')">↑ Import</button>
+        <button class="btn btn-ghost btn-sm" onclick="addPanel()">+ Add</button>
+        <button class="btn btn-ghost btn-sm" onclick="EBand.open()" title="Edge banding setup">EBand</button>
+        <button class="btn-danger-sm" onclick="clearPanels()">✕</button>
+      </div>
+    </div>
+  </div> <!-- end sticky-toolbar -->
+
+  <div class="section" style="padding-top:0">
+    <div class="sidebar-table-wrap">
+      <table class="input-table xl">
+        <thead><tr>
+          <th style="width:26px">#</th>
+          <th class="l">Component</th>
+          <th style="width:58px" id="ph-w">W</th>
+          <th style="width:58px" id="ph-h">H</th>
+          <th style="width:38px">Qty</th>
+          <th class="l" style="width:96px">Material</th>
+          <th class="l">Remark</th>
+          <th style="width:24px"><span style="position:absolute;left:-9999px">Delete</span></th>
+        </tr></thead>
+        <tbody id="panels-tbody"></tbody>
+      </table>
+      <div class="xl-total"><span id="panels-total"></span><span>Enter / ↑↓ to move · Ctrl+V pastes rows from Excel</span></div>
+    </div>
+  </div>
+
+  <div class="sidebar-divider"></div>
+
+  <!-- Stock section -->
+  <div class="section">
+    <div class="sec-head">
+      <div class="sec-title">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:.7"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-4 0v2M8 7V5a2 2 0 0 0-4 0v2"/></svg>
+        Stock Sheets
+      </div>
+      <div class="sec-actions">
+        <button class="btn-csv" onclick="openCSV('stock')">↑ Import</button>
+        <button class="btn btn-ghost btn-sm" onclick="addStock()">+ Add</button>
+        <button class="btn-danger-sm" onclick="clearStock()">✕</button>
+      </div>
+    </div>
+    <div class="sidebar-table-wrap">
+      <table class="input-table xl">
+        <thead><tr>
+          <th class="l">Label</th>
+          <th style="width:58px">W</th>
+          <th style="width:58px">H</th>
+          <th style="width:38px">Qty</th>
+          <th class="l" style="width:96px">Material</th>
+          <th style="width:58px" title="Price per sheet">₹/sheet</th>
+          <th style="width:40px" title="Grain direction — lock to prevent rotation">Grain</th>
+          <th style="width:24px"><span style="position:absolute;left:-9999px">Delete</span></th>
+        </tr></thead>
+        <tbody id="stock-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="sidebar-divider"></div>
+
+  <!-- Options section -->
+  <div class="section">
+    <div class="sec-head">
+      <div class="sec-title">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:.7"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>
+        Options
+      </div>
+    </div>
+    <div class="opts-grid">
+      <div class="opt-item"><label>Blade Kerf (mm)</label>
+        <input type="number" id="kerf" value="3" min="0" max="20" step="0.5"></div>
+      <div class="opt-item"><label>SVG Scale</label>
+        <input type="number" id="scale" value="1" min="0.1" max="4" step="0.1"></div>
+    </div>
+    <div class="toggle-row">
+      <div><div class="tl">Match by material</div>
+        <div class="ts-sub">Place panels on matching stock only</div></div>
+      <label class="toggle"><input type="checkbox" id="mat-toggle" checked><span class="tt"></span></label>
+    </div>
+    <!-- Units + size format (moved from header; shared setting with ASM) -->
+    <div class="toggle-row">
+      <div><div class="tl">Units</div>
+        <div class="ts-sub">Display only — all calculations run in mm</div></div>
+      <select id="opt-units-select" onchange="setOptUnit(this.value)" title="Display units — all calculations run in mm" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:5px;padding:5px 6px;font-size:11px;cursor:pointer;max-width:160px"></select>
+    </div>
+    <div class="toggle-row">
+      <div><div class="tl">Size format</div>
+        <div class="ts-sub">Show sizes as W×H or H×W</div></div>
+      <button onclick="toggleOptDimOrder()" title="Swap size display: W×H / H×W (display only)" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#ECB22E;border-radius:5px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer"><span id="opt-dimord-val">W×H</span></button>
+    </div>
+  </div>
+
+  <!-- end left panel -->
+</div>
+<div class="resize-handle" id="resize-handle"></div>
+<div class="right-panel">
+  <div class="empty-state" id="empty-state">
+    <div class="empty-icon">&#8862;</div>
+    <h2>Ready to optimize</h2>
+    <p>Add panels and stock sheets on the left, then press Run Optimizer.</p>
+  </div>
+  <div id="results" style="display:none"></div>
+</div>
+</div>
+
+<!-- CSV Modal -->
+<div class="modal-overlay" id="csv-modal" style="display:none" onclick="if(event.target===this)closeCSV()">
+  <div class="modal">
+    <div class="modal-title" id="csv-modal-title">Import from CSV</div>
+    <div class="modal-sub">Upload .csv/.tsv file or paste tab/comma separated text. First row treated as header and skipped automatically.</div>
+    <input type="file" class="modal-file-input" id="csv-file-input" accept=".csv,.txt,.tsv" onchange="loadCSVFile(event)">
+    <textarea id="csv-textarea" placeholder="Paste rows here..."></textarea>
+    <div class="modal-hint" id="csv-hint"></div>
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="downloadSampleCSV()" style="margin-right:auto">⬇ Sample CSV</button>
+      <button class="btn btn-ghost" onclick="closeCSV()">Cancel</button>
+      <button class="btn btn-accent" onclick="applyCSV()">Import</button>
+    </div>
+  </div>
+</div>
+
+<!-- Price Book Modal -->
+<div class="modal-overlay" id="pricebook-modal" style="display:none" onclick="if(event.target===this)closePriceBook()">
+  <div class="modal" style="width:460px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+      <div class="modal-title" style="margin:0">📒 Material Price Book</div>
+      <button class="btn btn-ghost" onclick="closePriceBook()" style="padding:4px 10px">✕</button>
+    </div>
+    <div class="modal-sub">Save prices per material. Auto-fills when you add stock sheets.</div>
+    <div id="pricebook-list" style="max-height:50vh;overflow-y:auto;margin-bottom:12px"></div>
+    <div style="display:flex;gap:8px;align-items:center;border-top:1px solid var(--sl-border);padding-top:12px">
+      <input type="text" id="pb-new-mat" placeholder="Material name" style="flex:1;background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+      <input type="number" id="pb-new-price" placeholder="Price" min="0" style="width:90px;background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+      <button class="btn btn-accent" onclick="addPriceBookEntry()" style="background:var(--sl-yellow);color:#1D1C1D;border:none">Add</button>
+    </div>
+  </div>
+</div>
+
+<!-- Client Management Modal -->
+<div class="modal-overlay" id="clients-modal" style="display:none" onclick="if(event.target===this)closeClients()">
+  <div class="modal" style="width:560px;max-height:85vh">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+      <div class="modal-title" style="margin:0">👥 Clients</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-accent" onclick="openAddClient()" style="background:var(--sl-yellow);color:#1D1C1D;border:none;font-size:11px;padding:5px 10px">+ Add Client</button>
+        <button class="btn btn-ghost" onclick="closeClients()" style="padding:4px 10px">✕</button>
+      </div>
+    </div>
+    <input type="text" id="client-search" placeholder="Search clients..." oninput="renderClientsList()" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);margin-bottom:12px">
+    <div id="clients-list" style="max-height:60vh;overflow-y:auto"></div>
+  </div>
+</div>
+
+<!-- Add/Edit Client Modal -->
+<div class="modal-overlay" id="add-client-modal" style="display:none" onclick="if(event.target===this)closeAddClient()">
+  <div class="modal" style="width:420px">
+    <div class="modal-title" id="add-client-title">Add Client</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div><label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Client Name *</label>
+        <input type="text" id="cl-name" placeholder="e.g. Rahul Sharma" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)"></div>
+      <div><label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Business Name</label>
+        <input type="text" id="cl-biz" placeholder="e.g. Sharma Interiors" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div><label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Phone</label>
+        <input type="text" id="cl-phone" placeholder="+91 98765 43210" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)"></div>
+      <div><label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Email</label>
+        <input type="text" id="cl-email" placeholder="client@email.com" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)"></div>
+    </div>
+    <div style="margin-bottom:10px">
+      <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Address / Notes</label>
+      <textarea id="cl-notes" style="height:70px;background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)" placeholder="Address, city, any notes..."></textarea>
+    </div>
+    <input type="hidden" id="cl-edit-id">
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="closeAddClient()">Cancel</button>
+      <button class="btn btn-accent" onclick="saveClient()" style="background:var(--sl-yellow);color:#1D1C1D;border:none">Save Client</button>
+    </div>
+  </div>
+</div>
+
+<!-- Upgrade Modal -->
+<div class="upgrade-overlay" id="upgrade-modal" style="display:none" onclick="if(event.target===this)closeUpgrade()">
+  <div class="upgrade-box">
+    <div class="upgrade-icon">⭐</div>
+    <div class="upgrade-title" id="upgrade-title">Upgrade to Pro</div>
+    <div class="upgrade-sub" id="upgrade-sub">This feature is available on the Pro plan.</div>
+    <div class="upgrade-features">
+      <div class="upgrade-feat">Cutting sequence diagram (numbered cut order)</div>
+      <div class="upgrade-feat">Unlimited cloud-saved projects</div>
+      <div class="upgrade-feat">Multiple cut lists per project</div>
+      <div class="upgrade-feat">Excel &amp; CSV export of results</div>
+      <div class="upgrade-feat">Material price book</div>
+      <div class="upgrade-feat">Client management</div>
+      <div class="upgrade-feat">Custom PDF branding with your logo</div>
+      <div class="upgrade-feat">Priority support</div>
+    </div>
+    <div style="font-size:13px;color:var(--sl-text2);margin-bottom:20px;text-align:center">Sign in to view our plans and pricing.</div>
+    <button class="upgrade-btn" onclick="goUpgrade()">🔐 Sign In to Upgrade</button>
+    <div class="upgrade-skip" onclick="closeUpgrade()">Maybe later</div>
+  </div>
+</div>
+
+<!-- Label Export Modal -->
+<div class="modal-overlay" id="label-modal" style="display:none" onclick="if(event.target===this)closeLabelExport()">
+  <div class="modal" style="width:500px">
+    <div class="modal-title">🏷 Export Panel Labels</div>
+    <div class="modal-sub">Printable A4 stickers to paste on each cut panel.</div>
+    <div class="modal-divider"></div>
+
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Label sheet</div>
+           <div style="font-size:10px;color:var(--sl-muted);margin-top:2px">Compatible with NovaJet MPL stickers</div></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="lbl-format" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:5px 8px;font-size:12px;min-width:230px">
+          <option value="06L">06L — 99 × 93 mm (6 per sheet)</option>
+          <option value="08L">08L — 100 × 72 mm (8 per sheet)</option>
+          <option value="08LA" selected>08LA — 90 × 55 mm (8 per sheet)</option>
+          <option value="12L">12L — 100 × 44 mm (12 per sheet)</option>
+          <option value="21L">21L — 63.5 × 38 mm (21 per sheet)</option>
+          <option value="24L">24L — 64 × 34 mm (24 per sheet)</option>
+          <option value="30L">30L — 67 × 27.5 mm (30 per sheet)</option>
+          <option value="48L">48L — 48 × 24 mm (48 per sheet)</option>
+        </select>
+        <button class="btn btn-accent" onclick="doExportLabels()" style="white-space:nowrap">Generate PDF</button>
+      </div>
+    </div>
+
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Print alignment</div>
+           <div style="font-size:10px;color:var(--sl-muted);margin-top:2px">Nudge if labels print slightly off</div></div>
+      <div style="display:flex;gap:10px;align-items:center">
+        <label style="font-size:11px;color:var(--sl-muted)">X
+          <input type="number" id="lbl-offx" value="0" step="0.5" style="width:58px;background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:5px 8px;font-size:12px;margin-left:4px"> mm</label>
+        <label style="font-size:11px;color:var(--sl-muted)">Y
+          <input type="number" id="lbl-offy" value="0" step="0.5" style="width:58px;background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:5px 8px;font-size:12px;margin-left:4px"> mm</label>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--sl-muted);cursor:pointer"><input type="checkbox" id="lbl-guides"> Show cut guides</label>
+      </div>
+    </div>
+
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Auto-fit text</div><div style="font-size:10px;color:var(--sl-text3)">Shrinks text so it always fits inside each sticker</div></div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-autofit" onchange="_lblAutofitToggle()"> Auto-fit</label>
+    </div>
+
+    <div class="print-opt-row lbl-font-ctl">
+      <div><div class="print-opt-label">Font size</div></div>
+      <div class="print-font-row">
+        <input type="range" id="lbl-fontsize" min="8" max="20" value="13" style="width:100px">
+        <span id="lbl-fontsize-val" style="font-size:11px;color:var(--sl-text2);min-width:30px">13px</span>
+      </div>
+    </div>
+
+    <div class="modal-divider"></div>
+    <div style="font-size:10px;font-weight:700;color:var(--sl-text3);letter-spacing:.8px;text-transform:uppercase;margin-bottom:8px">Sticker text sizes</div>
+
+    <div class="print-opt-row lbl-font-ctl">
+      <div><div class="print-opt-label">Sr.No font size</div></div>
+      <div class="print-font-row">
+        <input type="range" id="panel-srno-font" min="8" max="48" value="22" style="width:100px">
+        <span id="panel-srno-font-val" style="font-size:11px;color:var(--sl-text2);min-width:30px">22px</span>
+      </div>
+    </div>
+
+    <div class="print-opt-row lbl-font-ctl">
+      <div><div class="print-opt-label">Remark font size</div></div>
+      <div class="print-font-row">
+        <input type="range" id="panel-remark-font" min="6" max="36" value="14" style="width:100px">
+        <span id="panel-remark-font-val" style="font-size:11px;color:var(--sl-text2);min-width:30px">14px</span>
+      </div>
+    </div>
+
+    <div class="print-opt-row lbl-font-ctl">
+      <div><div class="print-opt-label">Dimension font size</div></div>
+      <div class="print-font-row">
+        <input type="range" id="panel-dim-font" min="6" max="40" value="18" style="width:100px">
+        <span id="panel-dim-font-val" style="font-size:11px;color:var(--sl-text2);min-width:30px">18px</span>
+      </div>
+    </div>
+
+    <div class="print-opt-row lbl-font-ctl">
+      <div><div class="print-opt-label">Material font size</div></div>
+      <div class="print-font-row">
+        <input type="range" id="panel-badge-font" min="6" max="32" value="14" style="width:100px">
+        <span id="panel-badge-font-val" style="font-size:11px;color:var(--sl-text2);min-width:30px">14px</span>
+      </div>
+    </div>
+
+    <div class="modal-divider"></div>
+    <div style="font-size:10px;font-weight:700;color:var(--sl-text3);letter-spacing:.8px;text-transform:uppercase;margin-bottom:8px">Print fields</div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-srno" checked> Sr. No.</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-component" checked> Component</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-size" checked> Size (W × H)</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-remark" checked> Remark</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-material" checked> Material</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-sheet" checked> Sheet No.</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--sl-text)"><input type="checkbox" id="lbl-customer" checked> Customer Name</label>
+    </div>
+
+    <div class="modal-divider"></div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Material filter</div></div>
+      <select id="lbl-matfilter" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:5px 8px;font-size:12px">
+        <option value="all">All materials</option>
+      </select>
+    </div>
+
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Customer name</div>
+        <div class="print-opt-sub">Appears on each sticker</div></div>
+      <input type="text" id="lbl-customer-name" placeholder="Enter customer name"
+        style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:5px 8px;font-size:12px;width:180px">
+    </div>
+
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="closeLabelExport()">Cancel</button>
+      <button class="btn btn-accent" onclick="doExportLabels()">Generate PDF</button>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="save-proj-modal" style="display:none" onclick="if(event.target===this)closeSaveProject()">
+  <div class="modal" style="width:440px">
+    <div class="modal-title">💾 Save Cut List</div>
+    <div class="modal-sub">Save under a client name. Multiple cut lists per client.</div>
+
+    <div style="margin-bottom:12px">
+      <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:6px;font-weight:700">Save to:</label>
+      <div style="display:flex;gap:8px;margin-bottom:10px">
+        <button id="sp-tab-new" class="btn btn-accent" onclick="switchSaveTab('new')" style="font-size:11px;padding:5px 12px">+ New Client</button>
+        <button id="sp-tab-existing" class="btn btn-ghost" onclick="switchSaveTab('existing')" style="font-size:11px;padding:5px 12px;background:var(--sl-bg3);border:1px solid var(--sl-border2);color:var(--sl-text2)">Existing Client</button>
+      </div>
+    </div>
+
+    <!-- New project fields -->
+    <div id="sp-new-fields">
+      <div style="margin-bottom:10px">
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Client Name *</label>
+        <input type="text" id="sp-client" placeholder="e.g. Rahul Sharma">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+        <div>
+          <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Status</label>
+          <select id="sp-status" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:6px 8px;width:100%">
+            <option value="draft">Draft</option>
+            <option value="inprogress">In Progress</option>
+            <option value="done">Completed</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Cut List Name <span style="font-weight:400;color:var(--sl-text3)">(optional)</span></label>
+          <input type="text" id="sp-cutlist-name" placeholder="Auto: Cut List 1, 2, 3…">
+        </div>
+      </div>
+      <div style="margin-bottom:10px">
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Notes</label>
+        <textarea id="sp-notes" style="height:60px" placeholder="Any notes..."></textarea>
+      </div>
+    </div>
+
+    <!-- Existing project fields -->
+    <div id="sp-existing-fields" style="display:none">
+      <div style="margin-bottom:10px">
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Select Client *</label>
+        <select id="sp-existing-proj" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:6px 8px;width:100%">
+          <option value="">-- Select a client --</option>
+        </select>
+      </div>
+      <div style="margin-bottom:10px">
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Cut List Name <span style="font-weight:400;color:var(--sl-text3)">(optional — auto-numbered if blank)</span></label>
+        <input type="text" id="sp-existing-cutlist-name" placeholder="e.g. Shutters, Drawers, Carcass">
+      </div>
+    </div>
+
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="closeSaveProject()">Cancel</button>
+      <button class="btn btn-accent" onclick="saveProject()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Projects Modal -->
+<div class="modal-overlay" id="projects-modal" style="display:none" onclick="if(event.target===this)closeProjects()">
+  <div class="modal" style="width:680px;max-height:85vh">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+      <div class="modal-title" style="margin:0">📁 My Projects</div>
+      <button class="btn btn-ghost" onclick="closeProjects()" style="padding:4px 10px">✕</button>
+    </div>
+    <input type="text" id="proj-search" placeholder="Search projects or clients..." oninput="renderProjectsList()" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);margin-bottom:12px">
+    <div id="projects-list" style="max-height:55vh;overflow-y:auto"></div>
+  </div>
+</div>
+
+<!-- Profile Modal -->
+<div class="modal-overlay" id="profile-modal" style="display:none" onclick="if(event.target===this)closeProfile()">
+  <div class="modal" style="width:480px">
+    <div class="modal-title">👤 My Profile</div>
+    <div class="modal-sub">Your details appear on PDF exports.</div>
+    <div class="modal-divider"></div>
+    <div style="margin-bottom:12px">
+      <div style="font-size:11px;color:var(--sl-text2);font-weight:700;margin-bottom:6px">YOUR PLANS</div>
+      <div id="pf-plans"><div style="font-size:12px;color:var(--sl-text2)">Loading plans…</div></div>
+    </div>
+    <div class="modal-divider"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Your Name</label>
+        <input type="text" id="pf-name" placeholder="e.g. Pratiksha">
+      </div>
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Business Name</label>
+        <input type="text" id="pf-biz" placeholder="e.g. Nectar Modular Kitchen">
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Phone / WhatsApp</label>
+        <input type="text" id="pf-phone" placeholder="+91 98765 43210">
+      </div>
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Currency Symbol</label>
+        <select id="pf-currency" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text);border-radius:4px;padding:6px 8px;width:100%">
+        <optgroup label="Asia">
+          <option value="₹">₹ Indian Rupee (INR)</option>
+          <option value="৳">৳ Bangladeshi Taka (BDT)</option>
+          <option value="₨">₨ Pakistani Rupee (PKR)</option>
+          <option value="Rs">Rs Sri Lankan Rupee (LKR)</option>
+          <option value="¥">¥ Japanese Yen (JPY)</option>
+          <option value="¥">¥ Chinese Yuan (CNY)</option>
+          <option value="₩">₩ South Korean Won (KRW)</option>
+          <option value="฿">฿ Thai Baht (THB)</option>
+          <option value="Rp">Rp Indonesian Rupiah (IDR)</option>
+          <option value="RM">RM Malaysian Ringgit (MYR)</option>
+          <option value="₱">₱ Philippine Peso (PHP)</option>
+          <option value="S$">S$ Singapore Dollar (SGD)</option>
+        </optgroup>
+        <optgroup label="Middle East">
+          <option value="AED">AED UAE Dirham</option>
+          <option value="SAR">SAR Saudi Riyal</option>
+          <option value="QAR">QAR Qatari Riyal</option>
+          <option value="KWD">KWD Kuwaiti Dinar</option>
+          <option value="BHD">BHD Bahraini Dinar</option>
+          <option value="OMR">OMR Omani Rial</option>
+        </optgroup>
+        <optgroup label="Americas">
+          <option value="$">$ US Dollar (USD)</option>
+          <option value="C$">C$ Canadian Dollar (CAD)</option>
+          <option value="R$">R$ Brazilian Real (BRL)</option>
+          <option value="MX$">MX$ Mexican Peso (MXN)</option>
+        </optgroup>
+        <optgroup label="Europe">
+          <option value="€">€ Euro (EUR)</option>
+          <option value="£">£ British Pound (GBP)</option>
+          <option value="CHF">CHF Swiss Franc</option>
+          <option value="kr">kr Swedish Krona (SEK)</option>
+          <option value="zł">zł Polish Zloty (PLN)</option>
+        </optgroup>
+        <optgroup label="Africa">
+          <option value="R">R South African Rand (ZAR)</option>
+          <option value="KSh">KSh Kenyan Shilling (KES)</option>
+          <option value="₦">₦ Nigerian Naira (NGN)</option>
+          <option value="EGP">EGP Egyptian Pound</option>
+        </optgroup>
+        <optgroup label="Oceania">
+          <option value="A$">A$ Australian Dollar (AUD)</option>
+          <option value="NZ$">NZ$ New Zealand Dollar (NZD)</option>
+        </optgroup>
+      </select>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Default Blade Kerf (mm)</label>
+        <input type="number" id="pf-kerf" value="3" min="0" max="20" step="0.5" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+      </div>
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Default Sheet W × H</label>
+        <div style="display:flex;gap:4px">
+          <input type="number" id="pf-sw" value="1220" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+          <input type="number" id="pf-sh" value="2440" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+        </div>
+      </div>
+    </div>
+    <div style="margin-bottom:14px">
+      <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Logo (appears on PDF)</label>
+      <input type="file" id="pf-logo" accept="image/*" class="modal-file-input" onchange="loadLogo(event)">
+      <div id="pf-logo-preview" style="margin-top:6px"></div>
+    </div>
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="closeProfile()">Cancel</button>
+      <button class="btn btn-accent" onclick="saveProfile()">Save Profile</button>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="print-modal" style="display:none" onclick="if(event.target===this)closePrint()">
+  <div class="modal">
+    <div class="modal-title">📄 Export PDF Options</div>
+    <div class="modal-sub">1 sheet = 1 page.<br><span style="font-size:11px;color:#E8912D">💡 In browser print dialog, uncheck <b>"Headers and footers"</b> to hide URL.</span></div>
+
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Show sheet statistics bar</div>
+        <div class="print-opt-sub">Used area, waste %, cuts per sheet</div></div>
+      <label class="toggle"><input type="checkbox" id="po-stats"><span class="tt"></span></label>
+    </div>
+
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Print Panel Summary Table</div>
+        <div class="print-opt-sub">Sr.No, size and remark list below diagram</div></div>
+      <label class="toggle"><input type="checkbox" id="po-panelsummary" checked><span class="tt"></span></label>
+    </div>
+
+    <div class="modal-divider"></div>
+    <div style="font-size:10px;font-weight:900;color:var(--sl-text3);letter-spacing:.8px;text-transform:uppercase;margin-bottom:8px">
+      PDF Branding
+      <span id="pdf-branding-lock" style="display:none">
+        <span class="premium-lock" onclick="showUpgrade('PDF Branding')">⭐ PRO</span>
+      </span>
+    </div>
+
+    <div class="print-opt-row" id="po-logo-row">
+      <div><div class="print-opt-label">Company Logo</div>
+        <div class="print-opt-sub">Your logo from My Profile on every page</div></div>
+      <label class="toggle"><input type="checkbox" id="po-logo"><span class="tt"></span></label>
+    </div>
+
+    <div class="print-opt-row" id="po-companyname-row">
+      <div><div class="print-opt-label">Company Name</div>
+        <div class="print-opt-sub">Business name from My Profile</div></div>
+      <label class="toggle"><input type="checkbox" id="po-companyname"><span class="tt"></span></label>
+    </div>
+
+    <div class="print-opt-row" id="po-clientname-row">
+      <div><div class="print-opt-label">Client Name</div>
+        <div class="print-opt-sub">Enter client name to show on header</div></div>
+      <label class="toggle"><input type="checkbox" id="po-clientname"><span class="tt"></span></label>
+    </div>
+    <div id="po-clientname-opts" style="padding:4px 0 8px;display:none">
+      <input type="text" id="po-client-text" placeholder="e.g. Rahul Sharma" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+    </div>
+
+    <div class="print-opt-row" id="po-header-row">
+      <div><div class="print-opt-label">Custom Header Text</div>
+        <div class="print-opt-sub">Project name or any custom text</div></div>
+      <label class="toggle"><input type="checkbox" id="po-header"><span class="tt"></span></label>
+    </div>
+    <div id="po-header-opts" style="padding:4px 0 8px;display:none">
+      <input type="text" id="po-header-text" placeholder="e.g. Sharma Kitchen — June 2026" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+    </div>
+
+    <div class="modal-divider"></div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Material name font (pt)</div></div>
+      <div class="print-font-row"><input type="number" id="po-mat-font" value="18" min="8" max="36" step="1"></div>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Sr.No font (pt)</div>
+        <div class="print-opt-sub">Panel number #1, #2 on diagram</div></div>
+      <div class="print-font-row"><input type="number" id="po-srno-font" value="13" min="5" max="30" step="0.5"></div>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Remark font (pt)</div>
+        <div class="print-opt-sub">Remark text on diagram</div></div>
+      <div class="print-font-row"><input type="number" id="po-remark-font" value="11" min="5" max="30" step="0.5"></div>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Dimension font (pt)</div>
+        <div class="print-opt-sub">W × H numbers on panels</div></div>
+      <div class="print-font-row"><input type="number" id="po-diag-font" value="11" min="5" max="24" step="0.5"></div>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Multi-coloured labels</div>
+        <div class="print-opt-sub">Off = black text (clearer). On = text matches panel colour.</div></div>
+      <label class="toggle"><input type="checkbox" id="po-colortext"><span class="tt"></span></label>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Cut sequence badge size</div>
+        <div class="print-opt-sub">Red circle number on cut diagram</div></div>
+      <div class="print-font-row"><input type="number" id="po-badge-size" value="10" min="7" max="18" step="1" title="Radius of the red numbered circle (px)"></div>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Print cutting sequence table</div>
+        <div class="print-opt-sub">CUTTING SEQUENCE list below each sheet</div></div>
+      <label class="toggle"><input type="checkbox" id="po-cutseq" checked><span class="tt"></span></label>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Show dimensions on diagram</div>
+        <div class="print-opt-sub">W and H numbers on each panel</div></div>
+      <label class="toggle"><input type="checkbox" id="po-dims" checked><span class="tt"></span></label>
+    </div>
+    <div class="print-opt-row">
+      <div><div class="print-opt-label">Show panel list beside diagram</div>
+        <div class="print-opt-sub">Sr.No + size table on right side</div></div>
+      <label class="toggle"><input type="checkbox" id="po-panellist" checked><span class="tt"></span></label>
+    </div>
+
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="closePrint()">Cancel</button>
+      <button class="btn btn-accent" onclick="doPrint()">📄 Export PDF</button>
+    </div>
+  </div>
+</div>
+
+<script src="eband.js"></script>
+<script src="eband-deduct.js"></script>
+<script src="js/app-auth.js"></script>
+<script src="js/app-data.js"></script>
+<script src="js/app-premium.js"></script>
+<script src="js/app-features.js"></script>
+<script src="js/app-engine.js"></script>
+<script src="js/app-projects-sync.js"></script>
+<script src="js/app-render.js"></script>
+<script src="js/app-print.js"></script>
+<script src="js/app-review.js"></script>
+<script src="js/app-extras.js"></script>
+<script src="js/units.js"></script>
+<script src="js/asm-pdf-export.js"></script>
+<script src="js/asm-diagrams.js"></script>   <!-- optional, dead code -->
+<script src="js/asm-css.js"></script>
+<script src="js/asm-3d-css.js"></script>
+<script src="js/asm-3d-room.js"></script>
+<script src="js/asm-3d-notations.js"></script>
+<script src="js/asm-3d-core.js"></script>
+<script src="js/asm-gen-engine.js"></script>
+<script src="js/rule-engines/manifest.js"></script>
+<script src="js/export-files.js"></script>
+   <script src="js/asm-eband.js"></script>
+   <script src="js/asm-laminates.js"></script>
+   <script src="js/asm-support.js"></script>
+      <script src="js/asm-share.js"></script>
+   <script src="js/asm-import.js"></script>
+   <script src="js/asm-pricing.js"></script>
+   <script src="js/asm-projects.js"></script>
+<script src="js/asm-autosave.js"></script>
+<script src="js/asm-media.js"></script>
+<script src="js/asm-3d-view.js"></script>
+<script src="js/asm-elevations.js"></script>
+<script src="js/asm-ris.js"></script>
+<script src="js/asm-export.js"></script>
+<script src="js/app-asm.js"></script>
+<script src="js/asm-presets.js"></script>
+<script src="js/asm-bot.js"></script>
+<script src="js/asm-image-read.js"></script>
+<script src="js/asm-calibrate.js"></script>
+<script src="js/faq.js"></script>
+<script src="js/app-entry.js"></script>
+<script src="js/asm-quotation.js"></script>
+<script src="js/support-contact.js"></script>
+<!-- Pricing / Upgrade Modal -->
+<div class="upgrade-overlay" id="pricing-modal" style="display:none" onclick="if(event.target===this)closePricing()">
+  <div class="upgrade-box pm-box">
+    <button class="pm-x" onclick="closePricing()" aria-label="Close">✕</button>
+    <div class="pm-kicker">PRICING</div>
+    <div class="pm-title">Less than the cost of one wasted sheet</div>
+    <div class="pm-sub" id="pricing-sub">Pick what you need. Cancel anytime.</div>
+    <div id="pricing-product-toggle" class="pm-prod"></div>
+    <div id="pricing-prod-note" class="pm-prod-note"></div>
+    <div id="pricing-duration-toggle" class="pm-dur"></div>
+    <div id="pricing-tiers" class="pm-cards"></div>
+    <div id="pricing-note" style="display:none"></div>
+    <div class="pricing-coupon" id="pricing-coupon">
+      <input id="pricing-coupon-in" type="text" placeholder="Coupon code" autocomplete="off" onkeydown="if(event.key==='Enter')applyPricingCoupon()">
+      <button type="button" onclick="applyPricingCoupon()">Apply</button>
+      <div id="pricing-coupon-msg" class="pricing-coupon-msg"></div>
+    </div>
+    <div class="pm-foot">Secure payment by Razorpay — UPI, cards, net banking. Need a custom duration?
+      <a href="https://wa.me/917507744859?text=Hi%2C%20I%20need%20a%20custom%20EasyCutList%20plan" target="_blank" rel="noopener">WhatsApp us</a> for a custom plan link.</div>
+    <div class="upgrade-skip" onclick="closePricing()">Maybe later</div>
+  </div>
+</div>
+
+<!-- Export Order Modal -->
+<div class="modal-overlay" id="export-order-modal" style="display:none" onclick="if(event.target===this)closeExportOrder()">
+  <div class="modal" style="width:500px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+      <div class="modal-title" style="margin:0">📋 Export Laminate Order</div>
+      <button class="btn btn-ghost" onclick="closeExportOrder()" style="padding:4px 10px">✕</button>
+    </div>
+    <div class="modal-sub">Material names and quantities only — for placing your laminate purchase order.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Customer Name</label>
+        <input type="text" id="eo-client" placeholder="e.g. Rahul Sharma" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+      </div>
+      <div>
+        <label style="font-size:11px;color:var(--sl-text2);display:block;margin-bottom:4px;font-weight:700">Your Company Name</label>
+        <input type="text" id="eo-biz" placeholder="e.g. Nectar Modular" style="background:var(--sl-bg2);border:1px solid var(--sl-border2);color:var(--sl-text)">
+      </div>
+    </div>
+    <div style="background:var(--sl-bg2);border:1px solid var(--sl-border);border-radius:var(--radius);padding:12px 14px;margin-bottom:14px;max-height:300px;overflow-y:auto">
+      <div style="font-size:10px;font-weight:700;color:var(--sl-text3);text-transform:uppercase;letter-spacing:.8px;margin-bottom:8px">Order Summary</div>
+      <div id="eo-preview"></div>
+    </div>
+    <div class="modal-btns">
+      <button class="btn btn-ghost" onclick="closeExportOrder()">Cancel</button>
+      <button class="btn" onclick="doExportOrderExcel()" style="background:#1a7a4a;color:#fff;border:none;font-size:12px;padding:7px 14px">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:middle;margin-right:4px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Excel
+      </button>
+      <button class="btn btn-accent" onclick="doExportOrderPDF()">
+        🖨 PDF
+      </button>
+    </div>
+  </div>
+</div>
+<!-- Site Footer -->
+<footer class="no-print" style="background:var(--sl-topbar-bg);color:rgba(255,255,255,.45);text-align:center;padding:12px 16px;font-size:11px;font-family:var(--sans)">
+  © 2026 EasyCutList &nbsp;·&nbsp;
+  <a href="/privacy.html" style="color:rgba(255,255,255,.55);text-decoration:none" onmouseover="this.style.color='#ECB22E'" onmouseout="this.style.color='rgba(255,255,255,.55)'">Privacy Policy</a>
+  &nbsp;·&nbsp;
+  <a href="mailto:support@easycutlist.com" style="color:rgba(255,255,255,.55);text-decoration:none" onmouseover="this.style.color='#ECB22E'" onmouseout="this.style.color='rgba(255,255,255,.55)'">Contact</a>
+</footer>
+
+</body>
+</html>

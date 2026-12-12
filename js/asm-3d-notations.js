@@ -17,6 +17,19 @@
    A rule engine that really wants an internal dimension adds it via spec.dims. */
 window.ASM3DNotes = (function () {
   'use strict';
+  (function () {
+    if (typeof document === 'undefined' || document.getElementById('asm3d-ed-css')) return;
+    var st = document.createElement('style'); st.id = 'asm3d-ed-css';
+    st.textContent = '.asm3d-labels .lb.ed{pointer-events:auto;display:flex;align-items:center;gap:3px;background:none;border:0;padding:0}' +
+      '.asm3d-labels .lb.ed b{font:800 10px Inter,system-ui,sans-serif;color:#1b1e23;background:#ECB22E;border-radius:4px;padding:2px 5px}' +
+      '.asm3d-labels .lb.ed input{width:66px;background:#1b1e23;border:1.5px solid #ECB22E;color:#fff;border-radius:6px;font:700 12px ui-monospace,monospace;text-align:center;padding:3px 2px}' +
+      '@media (max-width:900px){.asm3d-labels .lb.ed b{font-size:9px;padding:1px 4px}.asm3d-labels .lb.ed input{width:48px;font-size:11px;padding:2px 1px;border-width:1px;border-radius:5px}}' +
+      '.asm3d-labels .lb.ed input:focus{outline:none;border-color:#fff;box-shadow:0 0 0 3px #ECB22E55}' +
+      '.asm3d-labels .lb.ed input::-webkit-inner-spin-button{display:none}' +
+      '.asm3d-labels .lb.gap.ed input{width:52px;border-color:#1F6FD1;background:#1F6FD1;border-radius:10px;padding:2px 2px;font-size:11px}' +
+      '.asm3d-labels .lb.gap.ed input:focus{background:#1b1e23;border-color:#fff;box-shadow:0 0 0 3px #1F6FD155}';
+    document.head.appendChild(st);
+  })();
 
   var TICK = 90;            // half-length of the end ticks, mm
   var _dimMat = null, _leadMat = null;
@@ -25,6 +38,11 @@ window.ASM3DNotes = (function () {
     if (!_dimMat) _dimMat = new THREE.LineBasicMaterial(
       { color: 0xECB22E, transparent: true, opacity: 0.85 });
     return _dimMat;
+  }
+  var _gapMat = null;
+  function gapMat(THREE) {
+    if (!_gapMat) _gapMat = new THREE.LineBasicMaterial({ color: 0x1F6FD1, transparent: true, opacity: 0.95 });
+    return _gapMat;
   }
   function leadMat(THREE) {
     if (!_leadMat) _leadMat = new THREE.LineBasicMaterial(
@@ -52,43 +70,56 @@ window.ASM3DNotes = (function () {
     var pts = [], lead = [];
 
     function V(x, y, z) { return new THREE.Vector3(x, y, z); }
-    function label(v, text, kind) { labels.push({ v: v, t: text, k: kind }); }
+    function label(v, text, kind, key, lab, gap) { labels.push({ v: v, t: text, k: kind, key: key, lab: lab, gap: gap }); }
 
     // vertical dimension at (x, z), running y0 → y1
-    function dimV(x, z, y0, y1, txt) {
+    function dimV(x, z, y0, y1, txt, tk, key) {
+      var T = tk || TICK;
       pts.push(V(x, y0, z), V(x, y1, z));
-      pts.push(V(x - TICK, y0, z), V(x + TICK, y0, z));
-      pts.push(V(x - TICK, y1, z), V(x + TICK, y1, z));
-      label(V(x, (y0 + y1) / 2, z), txt, 'dim');
+      pts.push(V(x - T, y0, z), V(x + T, y0, z));
+      pts.push(V(x - T, y1, z), V(x + T, y1, z));
+      label(V(x, (y0 + y1) / 2, z), txt, 'dim', key);
     }
     // horizontal dimension at (y, z), running x0 → x1
-    function dimH(y, z, x0, x1, txt) {
+    function dimH(y, z, x0, x1, txt, key, lab) {
       pts.push(V(x0, y, z), V(x1, y, z));
       pts.push(V(x0, y - TICK, z), V(x0, y + TICK, z));
       pts.push(V(x1, y - TICK, z), V(x1, y + TICK, z));
-      label(V((x0 + x1) / 2, y, z), txt, 'dim');
+      label(V((x0 + x1) / 2, y, z), txt, 'dim', key, lab);
     }
     // depth dimension at (x, y), running z0 → z1
-    function dimZ(x, y, z0, z1, txt) {
+    function dimZ(x, y, z0, z1, txt, key) {
       pts.push(V(x, y, z0), V(x, y, z1));
       pts.push(V(x, y - TICK, z0), V(x, y + TICK, z0));
       pts.push(V(x, y - TICK, z1), V(x, y + TICK, z1));
-      label(V(x, y, (z0 + z1) / 2), txt, 'dim');
+      label(V(x, y, (z0 + z1) / 2), txt, 'dim', key);
     }
 
     if (spec.showDim) {
       var zd = zF + 260;
-      dimH(-230, zd, -W / 2, W / 2, String(Math.round(W)));
-      dimV(-(W / 2) - 360, zd, 0, H, String(Math.round(H)));
-      dimZ((W / 2) + 360, 60, -D / 2, D / 2, String(Math.round(D)));
+      dimH(H + 270, zF + 30, -W / 2, W / 2, String(Math.round(W)), 'W');     // W over the top, by the bay names
+      dimV(-(W / 2) - 360, zd, 0, H, String(Math.round(H)), null, 'H');
+      dimZ((W / 2) + 360, 60, -D / 2, D / 2, String(Math.round(D)), 'D');
 
       (spec.dims || []).forEach(function (d) {
         var p = d.at || [0, 0, zd];
-        if (d.axis === 'y')      dimV(p[0], p[2], d.a, d.b, d.text);
+        // a shelf-height dimension sits inside the unit: short ticks
+        if (d.axis === 'y')      dimV(p[0], p[2], d.a, d.b, d.text, d.kind === 'gap' ? 35 : 0);
         else if (d.axis === 'z') dimZ(p[0], p[1], d.a, d.b, d.text);
-        else                     dimH(p[1], p[2], d.a, d.b, d.text);
+        else                     dimH(p[1], p[2], d.a, d.b, d.text, d.key, d.lab);
       });
     }
+
+    // clear shelf gaps: a blue dimension line shelf-to-shelf with end ticks, tag in the middle
+    var gapPts = [];
+    (spec.gaps || []).forEach(function (g) {
+      if (g.y0 != null && g.y1 != null) {
+        gapPts.push(V(g.x, g.y0, g.z), V(g.x, g.y1, g.z));
+        gapPts.push(V(g.x - 30, g.y0, g.z), V(g.x + 30, g.y0, g.z));
+        gapPts.push(V(g.x - 30, g.y1, g.z), V(g.x + 30, g.y1, g.z));
+      }
+      label(V(g.x, g.y, g.z), g.text, 'gap', null, null, (g.up || g.dn) ? g : null);
+    });
 
     if (spec.showMat) {
       (spec.callouts || []).forEach(function (c) {
@@ -102,6 +133,9 @@ window.ASM3DNotes = (function () {
     if (pts.length)
       group.add(new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(pts), dimMat(THREE)));
+    if (gapPts.length)
+      group.add(new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(gapPts), gapMat(THREE)));
     if (lead.length)
       group.add(new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(lead), leadMat(THREE)));
@@ -110,7 +144,21 @@ window.ASM3DNotes = (function () {
       labels.forEach(function (l) {
         var e = document.createElement('div');
         e.className = 'lb ' + l.k;
-        e.textContent = l.t;
+        if (l.gap && spec.onGap) {            // a shelf gap: type the clear height, the shelf above (or below) moves
+          e.className += ' ed';
+          e.innerHTML = '<input type="number" value="' + l.t + '" aria-label="Clear height" title="Clear height — type a new one, the shelf above moves">';
+          var gi = e.querySelector('input'), gg = l.gap;
+          ['pointerdown', 'mousedown', 'wheel', 'keydown', 'keyup'].forEach(function (ev) { gi.addEventListener(ev, function (x) { x.stopPropagation(); if (ev === 'keydown' && x.key === 'Enter') gi.blur(); }); });
+          gi.addEventListener('focus', function () { gi.select(); });
+          gi.addEventListener('change', function () { var v = +gi.value; if (v > 0 && Math.round(v) !== Math.round(+l.t)) spec.onGap(gg, v); else gi.value = l.t; });
+        } else if (l.key && spec.onEdit) {           // W / H / D: type a new size right on the 3D
+          e.className += ' ed';
+          e.innerHTML = '<b>' + (l.lab || l.key) + '</b><input type="number" value="' + l.t + '" aria-label="' + (l.lab || l.key) + '"' + (l.key.length > 1 ? ' title="Door width — type one, the others share the rest. 0 = equal doors."' : '') + '>';
+          var inp = e.querySelector('input');
+          ['pointerdown', 'mousedown', 'wheel', 'keydown', 'keyup'].forEach(function (ev) { inp.addEventListener(ev, function (x) { x.stopPropagation(); if (ev === 'keydown' && x.key === 'Enter') inp.blur(); }); });
+          inp.addEventListener('focus', function () { inp.select(); });
+          inp.addEventListener('change', function () { var v = +inp.value; if ((v > 0 || (v === 0 && l.key.length > 1)) && Math.round(v) !== Math.round(+l.t)) spec.onEdit(l.key, v); else inp.value = l.t; });
+        } else e.textContent = l.t;
         host.appendChild(e);
         l.el = e;
       });
@@ -137,5 +185,50 @@ window.ASM3DNotes = (function () {
     }
   }
 
-  return { build: build, sync: sync, clear: clear };
+  /* Clear height between shelves in each bay — the same numbers the
+     Elevations tab prints (asm-elevations.js frontDims). Pure geometry from
+     res.parts; doors are ignored. Returns [{x, y, z, text}] in mm. */
+  var DOOR_ROLES = { door: 1, border: 1, glass: 1 };
+  function shelfGaps(res) {
+    var bs = [];
+    (res && res.parts || []).forEach(function (pt) {
+      if (DOOR_ROLES[pt.role] || pt.role === 'knob' || pt.role === 'rod' || pt.pivot) return;
+      var w = pt.w, h = pt.h, d = pt.d;
+      if (pt.shape || !(w > 0 && h > 0 && d > 0)) return;
+      bs.push({ x0: pt.x - w / 2, x1: pt.x + w / 2, y0: pt.y - h / 2, y1: pt.y + h / 2,
+                z0: pt.z - d / 2, z1: pt.z + d / 2, mv: pt.move && pt.key != null && !pt.noV ? { move: pt.move, key: pt.key } : null });
+    });
+    if (!bs.length) return [];
+    var y0 = Infinity, y1 = -Infinity;
+    bs.forEach(function (b) { y0 = Math.min(y0, b.y0); y1 = Math.max(y1, b.y1); });
+    var H = y1 - y0;
+    var verts = bs.filter(function (b) {
+      return (b.x1 - b.x0) <= 40 && (b.y1 - b.y0) >= 0.45 * H && (b.z1 - b.z0) >= 100;
+    }).sort(function (a, b) { return a.x0 - b.x0; });
+    var cols = [];
+    verts.forEach(function (v) {
+      var l = cols[cols.length - 1];
+      if (l && v.x0 <= l.x1 + 1) l.x1 = Math.max(l.x1, v.x1); else cols.push({ x0: v.x0, x1: v.x1 });
+    });
+    var horiz = bs.filter(function (b) {
+      return (b.y1 - b.y0) <= 40 && (b.x1 - b.x0) >= 80 && (b.z1 - b.z0) >= 100;
+    });
+    var out = [];
+    for (var i = 0; i + 1 < cols.length; i++) {
+      var a = cols[i].x1, b = cols[i + 1].x0;
+      if (b - a <= 60) continue;
+      var cx = (a + b) / 2, lx = a + (b - a) * 0.3;
+      var hs = horiz.filter(function (h) { return h.x0 <= cx && h.x1 >= cx; })
+        .sort(function (p, q) { return p.y0 - q.y0; });
+      for (var j = 0; j + 1 < hs.length; j++) {
+        var g0 = hs[j].y1, g1 = hs[j + 1].y0;
+        if (g1 - g0 < 90) continue;
+        out.push({ x: lx, y: (g0 + g1) / 2, y0: g0, y1: g1, z: Math.max(hs[j].z1, hs[j + 1].z1) - 20,
+                   text: String(Math.round(g1 - g0)), gap: g1 - g0, up: hs[j + 1].mv, dn: hs[j].mv });
+      }
+    }
+    return out;
+  }
+
+  return { build: build, sync: sync, clear: clear, shelfGaps: shelfGaps };
 })();
