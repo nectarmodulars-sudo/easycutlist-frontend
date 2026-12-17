@@ -1,0 +1,476 @@
+/* asm-mms2.js — Match my Size, new screen (Dec 2026), for the new 3D items (feature "new3d").
+
+   Built from the approved mock. The customer sets their factory standards once; every new 3D
+   item follows them. Sizes come from the server (rules sheet + 3D layout), so this screen and
+   the cutlist can never disagree.
+
+   API (asm-new3d.js):
+     GET  /asm/new3d/standards?catalogue=   standards (name, catalogue value, per family, meaning) + mine
+     POST /asm/new3d/standards               save mine  {NAME: {all | "<family>": value}}
+     POST /asm/new3d/explain                 "type my size" → which standard gives that size
+     POST /asm/calculate  + standardsPreview  cutlist with unsaved changes, or 'catalogue' for the originals
+
+   Opened from ☰ → Match My Size when the switch is on for this user; the old screen stays one
+   click away for items that are not new 3D items. No word "AI" anywhere. */
+(function () {
+  'use strict';
+  var css = [
+    '#mm2w{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:stretch;justify-content:center}',
+    '#mm2{--bg:#1b1e22;--card:#23272c;--line:#363b42;--ink:#e8eaed;--mut:#9aa0a6;--acc:#ECB22E;--blue:#4a90e2;background:var(--bg);color:var(--ink);width:min(1500px,100vw);display:flex;flex-direction:column;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}',
+    '#mm2 .hd{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}#mm2 .hd h3{margin:0;font-size:17px}',
+    '#mm2 .hd .sp{flex:1}#mm2 .pill{font-size:12px;border-radius:12px;padding:3px 10px;background:#30343a;color:var(--mut)}#mm2 .pill.on{background:#5a4512;color:#ffd36b}',
+    '#mm2 button{font:inherit;cursor:pointer}#mm2 .btn{height:34px;padding:0 13px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink)}',
+    '#mm2 .btn.pri{background:var(--acc);border-color:var(--acc);color:#1a1d21;font-weight:600}#mm2 .btn:disabled{opacity:.45;cursor:default}#mm2 .x{background:none;border:0;color:var(--mut);font-size:22px}',
+    '#mm2 .bd{flex:1;min-height:0;display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;padding:14px 16px;overflow:hidden}',
+    '#mm2 .side{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;overflow:auto}',
+    '#mm2 .side select{width:100%;height:34px;background:#14171c;color:var(--ink);border:1px solid var(--line);border-radius:7px;margin-bottom:8px}',
+    '#mm2 .li{padding:8px;border-radius:8px;cursor:pointer;color:#d1d5db}#mm2 .li.on{background:#30353c;color:#fff}#mm2 .li:hover{background:#2a2f35}',
+    '#mm2 .sh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:12px 2px 6px}',
+    '#mm2 .chip{display:flex;justify-content:space-between;gap:6px;font-size:12.5px;padding:3px 2px}#mm2 .chip b{color:var(--acc)}',
+    '#mm2 .main{overflow:auto;padding-right:4px}',
+    '#mm2 .modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}',
+    '#mm2 .mode{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;text-align:left;color:#d1d5db}#mm2 .mode b{display:block;color:#fff}',
+    '#mm2 .mode span{font-size:12px;color:var(--mut)}#mm2 .mode.on{border-color:var(--acc);background:rgba(236,178,46,.08)}#mm2 .mode.on b{color:#ffd36b}',
+    '#mm2 .jsz{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#14171c;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}',
+    '#mm2 input[type=number],#mm2 .jsz input{width:76px;height:30px;background:#0f1115;color:#fff;border:1px solid var(--line);border-radius:6px;padding:0 6px;font:inherit}',
+    '#mm2 .cohd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 8px}#mm2 .seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}',
+    '#mm2 .seg button{border:0;background:var(--card);color:var(--mut);padding:5px 11px}#mm2 .seg button.on{background:var(--acc);color:#1a1d21;font-weight:600}',
+    '#mm2 .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:10px}',
+    '#mm2 .opt{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}#mm2 .opt h4{margin:0 0 8px;font-size:14px;display:flex;gap:8px}',
+    '#mm2 .opt h4 .ch{margin-left:auto;font-size:11.5px;color:var(--acc);font-weight:500}',
+    '#mm2 .bkw{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}#mm2 .bkw>div{flex:1 1 200px;min-width:0}',
+    '#mm2 .nr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;font-size:13px;color:#cfd4da}#mm2 .nr input.cg{border-color:var(--acc);background:rgba(236,178,46,.12)}',
+    '#mm2 .fcap{margin-top:10px;padding:8px 10px;background:rgba(236,178,46,.06);border-radius:6px}#mm2 .fcap .f1{font-size:15px;font-weight:700;color:#ffd36b;white-space:nowrap}',
+    '#mm2 .fcap .f2{font-size:13px;color:#cfd4da;margin-top:3px}#mm2 .fcap .f3{font-size:11.5px;color:#8b929b;margin-top:3px}',
+    '#mm2 .nt{font-size:12px;color:#f0c24b;margin-top:8px;padding:6px 8px;background:rgba(236,178,46,.08);border-left:2px solid var(--acc);border-radius:4px}',
+    '#mm2 .bign{margin:14px 0;padding:14px 16px;font-size:17px;font-weight:700;color:#ffd36b;background:rgba(236,178,46,.12);border:1px solid var(--acc);border-radius:8px}',
+    '#mm2 .gbox{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-top:10px;overflow:hidden}',
+    '#mm2 .gbh{display:flex;justify-content:space-between;padding:8px 12px;font-weight:600;border-bottom:1px solid var(--line)}#mm2 .gbh span{font-weight:400;color:var(--mut);font-size:12.5px}',
+    '#mm2 table{width:100%;border-collapse:collapse;font-size:13px}#mm2 th{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);font-weight:600;text-align:left;padding:5px 10px}',
+    '#mm2 td{padding:5px 10px;border-top:1px solid #2c3036}#mm2 td.og{color:var(--mut)}#mm2 td.nw input{width:84px}#mm2 td.nw input.bl{background:rgba(74,144,226,.18);border-color:#4a90e2}',
+    '#mm2 td.nw .v{display:inline-block;min-width:60px}#mm2 td.nw .v.bl{color:#9fc6ff;font-weight:600}',
+    '#mm2 .ask td{background:rgba(236,178,46,.08)}#mm2 .ask .q{display:flex;flex-wrap:wrap;gap:8px;align-items:center}',
+    '#mm2 .why{margin-top:8px;padding-top:8px;border-top:1px solid #3a3420}#mm2 .why .chp{border:1px solid var(--line);background:#1b1e22;color:#d1d5db;border-radius:14px;padding:3px 10px;font-size:12px}',
+    '#mm2 .why .chp.on{border-color:var(--acc);color:#ffd36b}#mm2 .why select{height:30px;background:#14171c;color:#ffd36b;border:1px solid var(--acc);border-radius:6px;padding:0 6px}',
+    '#mm2 .why input.tx{flex:1;min-width:220px;height:32px;background:#0f1115;color:#fff;border:1px solid var(--line);border-radius:6px;padding:0 8px;font:inherit}#mm2 .why .aq{color:#fff;margin:6px 0}',
+    '#mm2 .hint{color:var(--mut);font-size:12.5px}#mm2 .warn{color:#ffb4b4;font-size:12.5px;margin-top:6px}',
+    '#mm2-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:9px 14px;border-radius:8px;z-index:100001;font:13px system-ui}',
+    '@media(max-width:900px){#mm2 .bd{grid-template-columns:minmax(0,1fr);overflow:auto}#mm2 .opts{grid-template-columns:minmax(0,1fr)}}'
+  ].join('\n');
+  var sEl = document.createElement('style'); sEl.textContent = css; document.head.appendChild(sEl);
+
+  var S = null;                     // state of the open screen
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function r1(v) { return Math.round(v * 10) / 10; }
+  function toast(t) { var d = document.createElement('div'); d.id = 'mm2-toast'; d.textContent = t; document.body.appendChild(d); setTimeout(function () { d.remove(); }, 2600); }
+  function ctx() { return window.ASMModule && ASMModule.imageCtx ? ASMModule.imageCtx() : null; }
+  function api(path, body) {
+    var c = ctx(), h = Object.assign({}, c.auth || {});
+    if (body) h['Content-Type'] = 'application/json';
+    return fetch(c.api + path, { method: body ? 'POST' : 'GET', headers: h, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { s: r.status, j: j }; }); });
+  }
+  function famOf(rule) { return /^wdg:(slwb|sl3)/i.test(rule || '') ? 'Sliding wardrobes' : 'Wardrobes'; }
+
+  /* ── standards: catalogue value → family value → saved → unsaved ── */
+  function stdOf(n, fam) { var s = S.std[n]; if (!s) return 0; return s.fam && s.fam[fam] != null ? s.fam[fam] : s.v; }
+  function layer(m, n, fam) {          // "All my items" shifts each family by the same step (as the server does)
+    var o = m[n]; if (!o) return null;
+    if (o[fam] != null) return +o[fam];
+    return o.all != null ? stdOf(n, fam) + (+o.all - S.std[n].v) : null;
+  }
+  function val(n, fam, mode) {
+    var c = stdOf(n, fam); if (mode === 'cat') return c;
+    var d = layer(S.draft, n, fam); if (d != null && mode !== 'saved') return d;
+    var m = layer(S.mine, n, fam); return m != null ? m : c;
+  }
+  function preview() {           // saved + unsaved, as one {NAME:{…}} for the server
+    var o = JSON.parse(JSON.stringify(S.mine || {}));
+    Object.keys(S.draft).forEach(function (n) { o[n] = Object.assign({}, o[n] || {}, S.draft[n]); });
+    return o;
+  }
+  function dirty() { return Object.keys(S.draft).length > 0; }
+  function setStd(n, v) {
+    var scope = S.scope === 'all' ? 'all' : S.fam;
+    S.hist.push(JSON.stringify(S.draft));
+    var d = S.draft[n] = Object.assign({}, S.draft[n] || {});
+    d[scope] = scope === 'all' ? S.std[n].v + (+v - stdOf(n, S.fam)) : +v;     // "all" is stored as the catalogue value + the step
+    if (scope === 'all') delete d[S.fam];
+    var saved = layer(S.mine, n, S.fam), now = layer(S.draft, n, S.fam);
+    if (now === (saved != null ? saved : stdOf(n, S.fam)) && Object.keys(d).length === 1) delete S.draft[n];
+    S.ask = null;
+    recalc();
+  }
+
+  /* ── open / close ── */
+  function open() {
+    var c = ctx(); if (!c) return;
+    if (c.plan !== 'pro') { ASMModule.showPricing && ASMModule.showPricing(); return; }
+    var cat = (c.cats || []).find(function (x) { return x.key === c.catalogue; });
+    // your own catalogue, or a custom catalogue shared with you (not the standard one)
+    if (!cat || (!cat.mine && cat.standard)) { toast('Match My Size works on your own custom catalogue — open or create one'); if (window.ASMCalibrate) ASMCalibrate.open('cats'); return; }
+    S = { key: c.catalogue, name: cat.name, std: {}, mine: {}, draft: {}, hist: [], items: [], famSel: 'Wardrobes', itemId: null, item: null,
+          inputs: {}, rows: null, base: null, scope: 'all', mode: 'opts', ask: null, warn: [] };
+    shell('<div class="hint" style="padding:40px;text-align:center">Loading…</div>');
+    Promise.all([api('/new3d/standards?catalogue=' + encodeURIComponent(S.key)), api('/items?catalogue=' + encodeURIComponent(S.key))]).then(function (a) {
+      if (!S) return;
+      var st = a[0].j, it = a[1].j;
+      if (!st.success) { close(); toast('Match My Size is not available'); return; }
+      if (!st.ready) { close(); toast('The rules sheet is not uploaded yet'); return; }
+      S.std = st.standards || {}; S.mine = st.mine || {};
+      S.items = ((it && it.items) || []).filter(function (x) { return x.rule; });
+      if (!S.items.length) { render(); return; }
+      var first = S.items.find(function (x) { return famOf(x.rule) === S.famSel; }) || S.items[0];
+      S.famSel = famOf(first.rule); pick(first.id);
+    });
+  }
+  function close() { var w = $('mm2w'); if (w) w.remove(); S = null; }
+  function tryClose() {
+    if (S && dirty()) { S.closing = true; render(); return; }
+    close();
+  }
+  /* keep the cursor where it was when the screen is redrawn (Tab to the next box keeps working) */
+  function fields(root) { return Array.prototype.slice.call(root.querySelectorAll('input,select,textarea,button')); }
+  function idOf(el) { return el.tagName + '|' + (el.getAttribute('onchange') || el.getAttribute('oninput') || el.getAttribute('onclick') || el.className || ''); }
+  function focusKey(root) {
+    var a = document.activeElement; if (!root || !a || !root.contains(a)) return null;
+    var id = idOf(a), n = 0, all = fields(root);
+    for (var i = 0; i < all.length && all[i] !== a; i++) if (idOf(all[i]) === id) n++;
+    return { id: id, n: n, sel: a.tagName === 'INPUT' && a.type !== 'number' ? [a.selectionStart, a.selectionEnd] : null, all: a.tagName === 'INPUT' };
+  }
+  /* keep each scrolled panel where it was when the screen is redrawn */
+  function scrolls(root) {
+    var o = {}, any = false; if (!root) return null;
+    root.querySelectorAll('*').forEach(function (e) { var k = e.tagName + '.' + e.className; (o[k] = o[k] || []).push([e.scrollTop, e.scrollLeft]); if (e.scrollTop || e.scrollLeft) any = true; });
+    return any ? o : null;
+  }
+  function restoreScrolls(root, o) {
+    if (!o) return; var seen = {};
+    root.querySelectorAll('*').forEach(function (e) { var k = e.tagName + '.' + e.className, l = o[k]; if (!l) return; var n = seen[k] = (seen[k] || 0) + 1, v = l[n - 1]; if (v && (v[0] || v[1])) { e.scrollTop = v[0]; e.scrollLeft = v[1]; } });
+  }
+  function restoreFocus(root, k) {
+    var m = fields(root).filter(function (e) { return idOf(e) === k.id; })[k.n]; if (!m) return;
+    m.focus({ preventScroll: true });
+    try { if (k.sel) m.setSelectionRange(k.sel[0], k.sel[1]); else if (k.all && m.select) m.select(); } catch (e) {}
+  }
+  /* redraw after the cursor has moved (Tab) and after a mouse click has finished, so neither is lost */
+  var mouseDown = false;
+  window.addEventListener('mousedown', function () { mouseDown = true; }, true);
+  window.addEventListener('mouseup', function () { setTimeout(function () { mouseDown = false; if (redrawWait) { redrawWait = false; render(); } }, 0); }, true);
+  var redrawWait = false;
+  function soon() { if (mouseDown) redrawWait = true; else setTimeout(render, 0); }
+  /* new sizes arrive while the person is typing in a box: wait until they leave it */
+  function renderSafe() {
+    var a = document.activeElement, w = $('mm2w');
+    if (w && a && w.contains(a) && a.tagName === 'INPUT' && a.type !== 'checkbox') { S.pending = true; return; }
+    render();
+  }
+  function shell(html) {
+    var w = $('mm2w');
+    if (!w) { w = document.createElement('div'); w.id = 'mm2w';
+      w.addEventListener('focusout', function () { if (S && S.pending) { S.pending = false; soon(); } }); w.innerHTML = '<div id="mm2" role="dialog" aria-label="Match my Size"></div>'; document.body.appendChild(w); }
+    var root = $('mm2'), fk = focusKey(root), sc = scrolls(root);
+    root.innerHTML = html;
+    restoreScrolls(root, sc);
+    if (fk) restoreFocus(root, fk);
+  }
+
+  function pick(id) {
+    S.itemId = id; S.rows = S.base = null; S.ask = null;
+    var it = S.items.find(function (x) { return x.id === id; });
+    S.fam = famOf(it && it.rule);
+    api('/item/' + encodeURIComponent(id) + '?catalogue=' + encodeURIComponent(S.key)).then(function (o) {
+      if (!S || S.itemId !== id) return;
+      S.item = o.j; S.inputs = {};
+      (o.j.inputs || []).forEach(function (d) { S.inputs[d.key] = d.default; });
+      recalc();
+    });
+  }
+
+  var calcT = null, seq = 0;
+  function recalc() {
+    soon();                          // after the browser has moved the cursor (Tab) or finished the click
+    clearTimeout(calcT);
+    calcT = setTimeout(function () {
+      if (!S || !S.item) return;
+      var my = ++seq, body = { catalogue: S.key, itemId: S.itemId, inputs: Object.assign({}, S.inputs) };
+      Promise.all([api('/calculate', Object.assign({ standardsPreview: 'catalogue' }, body)), api('/calculate', Object.assign({ standardsPreview: preview() }, body))]).then(function (a) {
+        if (!S || my !== seq) return;
+        if (a[1].j.engine !== 'rules') { S.warn = ['This item is not using the rules sheet yet.']; }
+        else S.warn = a[1].j.warnings || [];
+        S.base = (a[0].j.outputs || []); S.rows = (a[1].j.outputs || []);
+        renderSafe();
+      });
+    }, 180);
+  }
+
+  /* ── line diagrams (from the mock): each returns svg + caption ── */
+  var C3 = { ln: '#e2e5e9', mu: '#9aa0a6', hi: '#ECB22E', hl: '#ffe08a', rd: '#ff6b6b', dm: '#6b7280' };
+  function rc(x, y, w, h, c, f) { return '<rect x="' + x + '" y="' + y + '" width="' + Math.max(w, 1) + '" height="' + Math.max(h, 1) + '" fill="' + (f || 'none') + '" stroke="' + (c || C3.ln) + '" stroke-width="1.6"/>'; }
+  function tx(x, y, s, c, a) { return '<text x="' + x + '" y="' + y + '" fill="' + (c || C3.mu) + '" font-size="10" text-anchor="' + (a || 'middle') + '">' + s + '</text>'; }
+  function dl(x1, y1, x2, y2, c) { return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + (c || C3.mu) + '" stroke-dasharray="2 2"/>'; }
+  function SV(h, body, f1, f2, cap) {
+    return { svg: '<svg viewBox="0 0 190 ' + (h + 6) + '" style="width:190px;flex:none">' + body + '</svg>',
+      cap: '<div class="fcap"><div class="f1">' + f1 + '</div>' + (f2 ? '<div class="f2">' + f2 + '</div>' : '') + '<div class="f3">' + cap + '</div></div>' };
+  }
+  function I(k, d) { var v = +S.inputs[k]; return isFinite(v) && S.inputs[k] !== '' ? v : d; }
+  function v(n) { return val(n, S.fam); }
+  var DIA = {
+    depth: function () { var D = I('d', 580), dd = v('CAR_DD'), sc = 140 / D, b = '';
+      b += rc(20, 20, (D - dd) * sc, 70) + '<rect x="' + (20 + (D - dd) * sc) + '" y="16" width="' + Math.max(3, dd * sc) + '" height="78" fill="rgba(236,178,46,.35)" stroke="' + C3.hi + '"/>';
+      b += tx(20 + (D - dd) * sc / 2, 60, 'carcass ' + (D - dd), C3.hl) + dl(20, 104, 20 + D * sc, 104) + tx(20 + D * sc / 2, 116, 'D ' + D + ' (with doors)');
+      return SV(118, b, 'carcass = D − ' + dd + ' = ' + (D - dd), dd ? 'the door takes the rest' : 'full depth', 'side view'); },
+    back: function () { var W = I('w', 1800), P = I('ply_thickness', 18), sc = +v('BK_SCREW') === 1, ins = v('BK_INSET'), wm = v('BK_WM'), bt = v('BK_THK') || 6,
+        L = 20, R = 170, sp = 20, y0 = 30, yb = sc ? y0 - 6 : y0 + Math.min(40, Math.max(4, ins * 0.9)), into = Math.max(0, Math.min(P, P - wm)) / P * sp, b = '';
+      b += '<rect x="' + L + '" y="' + y0 + '" width="' + sp + '" height="86" fill="none" stroke="' + C3.ln + '" stroke-width="2"/><rect x="' + (R - sp) + '" y="' + y0 + '" width="' + sp + '" height="86" fill="none" stroke="' + C3.ln + '" stroke-width="2"/>';
+      if (sc) b += '<rect x="' + L + '" y="' + yb + '" width="' + (R - L) + '" height="' + Math.max(3, bt * 0.6) + '" fill="' + C3.hi + '" opacity=".85"/>' + tx(95, yb - 4, 'screwed on the back', C3.mu);
+      else { var x0 = L + sp - into, x1 = R - sp + into;
+        b += '<rect x="' + x0 + '" y="' + yb + '" width="' + (x1 - x0) + '" height="' + Math.max(3, bt * 0.6) + '" fill="' + C3.hi + '" opacity=".85"/>';
+        b += '<line x1="' + x0 + '" y1="' + (yb - 2) + '" x2="' + x0 + '" y2="' + (yb + 6) + '" stroke="' + C3.rd + '" stroke-width="2"/><line x1="' + x1 + '" y1="' + (yb - 2) + '" x2="' + x1 + '" y2="' + (yb + 6) + '" stroke="' + C3.rd + '" stroke-width="2"/>';
+        b += tx(95, y0 - 6, 'inset ' + ins) + dl(95, y0, 95, yb); }
+      b += tx(95, 128, 'front');
+      var H = I('h', 2100), SK = I('skirting', 0), fl = +v('BK_FLOOR') === 1, hm = sc ? 0 : v('BK_HM'), bw = sc ? W : W - 2 * wm, bh = H - (fl ? 0 : SK) - 2 * hm;
+      var ht = 'H ' + H + (SK && !fl ? ' − skirting ' + SK : '') + (hm ? ' − 2×' + hm : '') + ' = ' + bh;
+      return SV(124, b, 'back = ' + bw + ' × ' + bh,
+        'width ' + (sc ? 'W = ' + W + ' (screwed on)' : 'W − 2×' + wm + ' = ' + bw) + '<br>height ' + ht,
+        (sc ? 'no groove' : Math.max(0, P - wm) + ' mm into each side groove (' + P + ' ply − ' + wm + ')') + ' · ' + bt + ' mm back · top view, front is down'); },
+    split: function () { var W = I('w', 1800), H = I('h', 2100), SK = I('skirting', 0), sc = +v('BK_SCREW') === 1, fl = +v('BK_FLOOR') === 1, wm = sc ? 0 : v('BK_WM'), hm = sc ? 0 : v('BK_HM'),
+        sp = v('BK_SPLIT'), jn = v('BK_JOINT'), lift = fl ? 0 : SK, bw = W - 2 * wm, bh = H - 2 * hm - lift, n = Math.max(1, Math.ceil(bw / sp)), pw = Math.round(bw / n) - (n > 1 ? jn : 0), b = '';
+      var s2 = Math.min(120 / W, 96 / H), cw = W * s2, ch = H * s2, x0 = 20 + (120 - cw) / 2, y0 = 8, sk = SK ? Math.max(SK * s2, 4) : 0, g = sc ? 0 : 4;
+      b += rc(x0, y0, cw, ch, C3.dm);
+      if (SK) b += '<rect x="' + x0 + '" y="' + (y0 + ch - sk) + '" width="' + cw + '" height="' + sk + '" fill="rgba(107,114,128,.35)" stroke="' + C3.dm + '"/>';
+      var bx = x0 + g, by = y0 + g, bwp = cw - 2 * g, bhp = ch - (fl ? 0 : sk) - 2 * g;
+      for (var i = 0; i < n; i++) b += rc(bx + i * bwp / n, by, bwp / n - (n > 1 ? 1 : 0), bhp, C3.hi, 'rgba(236,178,46,.25)');
+      for (var j = 1; j < n; j++) b += '<line x1="' + (bx + j * bwp / n) + '" y1="' + by + '" x2="' + (bx + j * bwp / n) + '" y2="' + (by + bhp) + '" stroke="' + C3.rd + '" stroke-width="2"/>';
+      b += tx(bx + bwp / 2, by + bhp / 2 + 3, n > 1 ? n + ' × ' + pw : String(pw), C3.hl);
+      b += dl(x0, y0 + ch + 8, x0 + cw, y0 + ch + 8) + tx(x0 + cw / 2, y0 + ch + 19, 'W ' + W);
+      b += dl(x0 + cw + 8, by, x0 + cw + 8, by + bhp) + tx(x0 + cw + 11, by + bhp / 2 + 3, String(bh), C3.hl, 'start');
+      if (SK) b += tx(x0 - 3, y0 + ch - sk / 2 + 3, 'skirting', C3.mu, 'end');
+      return SV(y0 + ch + 22, b, 'back = ' + (n > 1 ? n + ' × ' + pw : pw) + ' × ' + bh,
+        'height H' + (sc ? '' : ' − 2×' + hm) + (lift ? ' − skirting' : ' (down behind the skirting)') + ' = ' + bh + (n > 1 ? ' · split (red) above ' + sp + (jn ? ' · joint −' + jn : '') : ''), 'back, seen from behind'); },
+    shelf: function () { var D = I('d', 580), f = v('SHELF_FRONT'), pu = I('shelf_push', 20), cl = v('SH_CLEAR'), sc = 140 / D, b = '';
+      b += rc(20, 10, D * sc, 104) + rc(26, 42, (D - f) * sc - 6, 6, C3.hi, 'rgba(236,178,46,.25)') + rc(26 + pu * sc, 80, (D - f - pu) * sc - 6, 6, '#9fc6ff', 'rgba(159,198,255,.2)');
+      b += dl(20 + (D - f) * sc, 38, 20 + D * sc, 38) + tx(18 + D * sc - 4, 32, '−' + f, C3.hl, 'end') + tx(26 + pu * sc, 100, 'pushed ' + pu, '#9fc6ff', 'start');
+      return SV(118, b, 'fix shelf = D − ' + f + ' = ' + (D - f), 'removable = ' + (D - f - pu) + ' · width = space − ' + cl, 'side view · front is right'); },
+    track: function () { var D = I('d', 600), pt = v('PART_FRONT'), f = v('SHELF_FRONT'), sc = 140 / D, b = '';
+      b += rc(20, 10, D * sc, 100) + '<rect x="' + (20 + (D - pt) * sc) + '" y="12" width="' + pt * sc + '" height="96" fill="rgba(255,107,107,.18)"/>';
+      b += rc(22, 30, (D - pt) * sc - 2, 10, '#cfd4da', 'rgba(207,212,218,.12)') + tx(22, 26, 'partition', '#cfd4da', 'start') + rc(22, 70, (D - f) * sc - 2, 6, C3.hi, 'rgba(236,178,46,.25)') + tx(22, 66, 'shelf', C3.hl, 'start');
+      return SV(118, b, 'partition = D − ' + pt + ' = ' + (D - pt), 'shelf = D − ' + f + ' = ' + (D - f), 'side view · front is right'); },
+    door: function () { var W = I('w', 1800), g = v('DOOR_GAP'), n = S.item && S.item.doors || 2, w = 140 / n, b = '';
+      for (var i = 0; i < n; i++) b += rc(25 + i * w + 1, 10, w - 3, 96, '#9fc6ff', 'rgba(159,198,255,.2)');
+      return SV(110, b, 'door = W ÷ doors − ' + g, 'every open door the same width', 'front view'); },
+    slide: function () { var W = I('w', 1800), P = I('ply_thickness_lrtb_shelves', 18), ov = v('SL_OV'), dh = v('SL_DH'), n = /sl3/.test(S.item && S.item.ruleCode || '') ? 3 : 2,
+        dw = (W - 2 * P + (n - 1) * ov) / n, sc = 150 / W, ovp = Math.max(ov ? 4 : 0, ov * sc * 3), w = (138 + (n - 1) * ovp) / n, b = '';
+      b += rc(20, 6, 150, 112, C3.dm) + '<line x1="26" y1="14" x2="164" y2="14" stroke="' + C3.mu + '" stroke-width="2"/><line x1="26" y1="104" x2="164" y2="104" stroke="' + C3.mu + '" stroke-width="2"/>';
+      for (var i = 0; i < n; i++) b += rc(26 + i * (w - ovp), 17, w, 84, '#9fc6ff', i % 2 ? 'rgba(159,198,255,.28)' : 'rgba(159,198,255,.14)');
+      for (var j = 1; j < n && ov; j++) b += '<rect x="' + (26 + j * (w - ovp)) + '" y="17" width="' + ovp + '" height="84" fill="rgba(255,107,107,.35)"/>';
+      return SV(122, b, 'door = (W − ' + 2 * P + (ov ? ' + ' + (n - 1) * ov : '') + ') ÷ ' + n + ' = ' + r1(dw), 'height = H − skirting − ' + 2 * P + ' − ' + dh, 'front view' + (ov ? ' · red = overlap' : '')); },
+    border: function () { var W = I('w', 1800), H = I('h', 2400), on = +v('SL_BORDER') === 1, bt = v('SL_BT'), bs = v('SL_BS'), b = rc(30, 6, 130, 110, '#9fc6ff', 'rgba(159,198,255,.1)');
+      if (!on) return SV(122, b + tx(95, 64, 'no borders', C3.dm), 'No borders', 'doors without a frame', 'front view');
+      var t = Math.min(18, Math.max(5, bt * .12)), sd = Math.min(14, Math.max(4, bs * .12));
+      b += '<rect x="30" y="6" width="' + sd + '" height="110" fill="rgba(236,178,46,.45)"/><rect x="' + (160 - sd) + '" y="6" width="' + sd + '" height="110" fill="rgba(236,178,46,.45)"/>';
+      b += '<rect x="' + (30 + sd) + '" y="6" width="' + (130 - 2 * sd) + '" height="' + t + '" fill="rgba(236,178,46,.75)"/><rect x="' + (30 + sd) + '" y="' + (116 - t) + '" width="' + (130 - 2 * sd) + '" height="' + t + '" fill="rgba(236,178,46,.75)"/>';
+      return SV(122, b, 'top & bottom = ' + bt + ' × ' + (W - 2 * bs), '(W − 2×' + bs + ') · sides = ' + bs + ' × ' + H, 'front view of the frame'); },
+    facia: function () { var h = 200, fh = v('FAC_HT'), fg = v('FAC_GAP'), b = rc(20, 20, 150, 80, C3.dm) + rc(24, 24 + fh, 142 - fg, 72 - fh, C3.hi, 'rgba(236,178,46,.25)');
+      return SV(106, b, 'facia = drawer ht − ' + fh, 'width = opening − packing − ' + fg, 'front view'); },
+    dcut: function () { var bh = I('big_drawer_ht', 200), sh = I('small_drawer_ht', 150), bk = v('BOX_LOW'), sb = v('BOX_LOW_SMALL'), fr = v('FRONT_LOW'), sd = v('SIDE_SHORT'), bt = v('BOT_DED'), D = I('d', 580), f = v('SHELF_FRONT'), b = '';
+      var sc = 100 / Math.max(bh, sh);
+      function box(x, h, cut, lab) { var H = h * sc, y0 = 112 - H, hb = Math.max(4, (h - cut) * sc), hf = Math.max(3, (h - fr) * sc);
+        return '<rect x="' + x + '" y="' + y0 + '" width="60" height="' + H + '" fill="none" stroke="' + C3.dm + '" stroke-dasharray="3 2"/>' + rc(x + 4, 112 - hb, 52, hb, C3.hi, 'rgba(236,178,46,.22)') + rc(x + 14, 112 - hf, 32, hf, '#9fc6ff', 'rgba(159,198,255,.2)') +
+          '<line x1="' + (x + 62) + '" y1="' + y0 + '" x2="' + (x + 62) + '" y2="' + (112 - hb) + '" stroke="' + C3.rd + '" stroke-width="2"/>' + tx(x + 30, y0 - 4, lab) + tx(x + 66, y0 + (H - hb) / 2 + 4, '−' + cut, C3.rd, 'start'); }
+      b += box(6, bh, bk, 'big ' + bh) + box(96, sh, sb, 'small ' + sh);
+      return SV(118, b, 'back & sides = ' + bh + ' − ' + bk + ' = ' + (bh - bk), 'small: ' + sh + ' − ' + sb + ' = ' + (sh - sb) + ' · front = ht − ' + fr, 'sides = shelf ' + (D - f) + ' − ' + sd + ' · bottom − ' + bt + ' each way'); },
+    chan: function () { var ch = v('CHANNEL'), g = Math.min(14, Math.max(3, ch * .3)), b = rc(20, 14, 8, 92) + rc(162, 14, 8, 92);
+      b += '<rect x="28" y="24" width="' + g + '" height="72" fill="rgba(255,107,107,.45)"/><rect x="' + (162 - g) + '" y="24" width="' + g + '" height="72" fill="rgba(255,107,107,.45)"/>' + rc(28 + g, 24, 134 - 2 * g, 72, '#9fc6ff', 'rgba(159,198,255,.2)') + tx(95, 64, 'box', '#9fc6ff');
+      return SV(112, b, 'box = opening − ' + ch, r1(ch / 2) + ' each side for the channel', 'front view · inside the opening'); }
+  };
+
+  /* option cards: the standards grouped as the workshop thinks of them */
+  var CARDS = [
+    { t: 'Carcass depth', k: ['CAR_DD'], dia: 'depth', fam: 'Wardrobes' },
+    { t: 'Back', k: ['BK_SCREW', 'BK_INSET', 'BK_WM', 'BK_HM', 'BK_THK', 'BK_FLOOR'], dia: 'back' },
+    { t: 'Split back', k: ['BK_SPLIT', 'BK_JOINT'], dia: 'split' },
+    { t: 'Shelves', k: ['SHELF_FRONT', 'SH_CLEAR'], dia: 'shelf', note: 'Removable shelf push is set per item (Shelf push).' },
+    { t: 'Track space', k: ['PART_FRONT'], dia: 'track', fam: 'Sliding wardrobes' },
+    { t: 'Partition depth', k: ['PART_FRONT'], dia: 'track', fam: 'Wardrobes' },
+    { t: 'Doors', k: ['DOOR_GAP'], dia: 'door', fam: 'Wardrobes' },
+    { t: 'Sliding doors', k: ['SL_OV', 'SL_DH', 'SL_DH_WH'], dia: 'slide', fam: 'Sliding wardrobes' },
+    { t: 'Borders', k: ['SL_BORDER', 'SL_BT', 'SL_BS'], dia: 'border', fam: 'Sliding wardrobes' },
+    { t: 'Drawer facia', k: ['FAC_HT', 'FAC_GAP'], dia: 'facia' },
+    { t: 'Drawer box cut', k: ['BOX_LOW', 'BOX_LOW_SMALL', 'FRONT_LOW', 'SIDE_SHORT', 'BOT_DED', 'CTR_SHORT'], dia: 'dcut', note: 'Note: Number of packing boards can be updated in the 3D.' },
+    { t: 'Drawer channel gap', k: ['CHANNEL'], dia: 'chan' },
+    { t: 'Lockers', k: ['LK_FILL', 'LK_DW', 'LK_DH'] },
+    { t: 'Outer drawers', k: ['OX_FH', 'OX_BACK', 'OX_SIDE'] },
+    { t: 'Bottom wheel drawers', k: ['WH_FH', 'WH_BOX', 'WH_SIDE', 'WH_CTR'] }
+  ];
+  var CHECK = ['SL_BORDER', 'BK_FLOOR'];
+  var SHORT = { BK_INSET: 'Back groove inset', BK_WM: 'Width minus (each side)', BK_HM: 'Height minus (top & bottom)', BK_THK: 'Thickness', BK_FLOOR: 'Down behind the skirting', BK_SPLIT: 'Split above width', BK_JOINT: 'Joint, minus per piece', SL_BORDER: 'Borders provided' };
+  var SEG = { BK_SCREW: [[0, 'Groove back'], [1, 'Screw back']] };
+  var GROOVE_ONLY = ['BK_INSET', 'BK_WM', 'BK_HM'];
+  function cardsFor() { return CARDS.filter(function (c) { return (!c.fam || c.fam === S.fam) && c.k.some(function (k) { return S.std[k]; }); }); }
+
+  /* ── render ── */
+  function render() {
+    if (!S) return;
+    var fams = ['Wardrobes', 'Sliding wardrobes'];
+    var list = S.items.filter(function (x) { return famOf(x.rule) === S.famSel; });
+    var chips = Object.keys(S.mine).concat(Object.keys(S.draft)).filter(function (n, i, a) { return a.indexOf(n) === i && S.std[n]; }).map(function (n) {
+      var c = stdOf(n, S.fam), now = val(n, S.fam);
+      return now !== c ? '<div class="chip"><span>' + esc(S.std[n].label || n) + '</span><b>' + c + ' → ' + now + '</b></div>' : '';
+    }).join('') || '<div class="hint">Same as the catalogue.</div>';
+    var h = '<div class="hd"><h3>Match my Size · ' + esc(S.name) + '</h3><span class="pill ' + (dirty() ? 'on' : '') + '">' + (dirty() ? 'Unsaved changes' : 'No unsaved changes') + '</span><span class="sp"></span>' +
+      '<button class="btn" onclick="ASMMMS2._old()" title="Items that are not new 3D items">Other items (old screen)</button>' +
+      '<button class="btn" onclick="ASMMMS2._undo()" ' + (S.hist.length ? '' : 'disabled') + '>Undo</button>' +
+      '<button class="btn pri" onclick="ASMMMS2._save()" ' + (dirty() ? '' : 'disabled') + '>Save to my catalogue</button><button class="x" onclick="ASMMMS2._close()" aria-label="Close">×</button></div>';
+    if (S.closing) h += '<div class="bign" style="margin:10px 16px">You have unsaved changes. <button class="btn pri" onclick="ASMMMS2._save(true)">Save and close</button> <button class="btn" onclick="ASMMMS2._discard()">Close without saving</button> <button class="btn" onclick="ASMMMS2._stay()">Keep editing</button></div>';
+    h += '<div class="bd"><div class="side"><select onchange="ASMMMS2._fam(this.value)">' + fams.map(function (f) { return '<option ' + (f === S.famSel ? 'selected' : '') + '>' + f + '</option>'; }).join('') + '</select>' +
+      (list.length ? list.map(function (x) { return '<div class="li ' + (x.id === S.itemId ? 'on' : '') + '" onclick="ASMMMS2._pick(\'' + esc(x.id) + '\')">' + esc(x.name) + '</div>'; }).join('') : '<div class="hint">No new 3D items here yet.</div>') +
+      '<div class="sh">My factory standards</div>' + chips + '</div><div class="main">';
+    if (!S.items.length) { shell(h + '<div class="hint">This catalogue has no new 3D items yet.</div></div></div>'); return; }
+    h += '<div class="modes">' + [['opts', 'Common options', 'Set how your workshop builds — every item follows.'], ['size', 'Type my sizes', 'Type your size for any part; we find the standard behind it.']].map(function (m) {
+      return '<button class="mode ' + (S.mode === m[0] ? 'on' : '') + '" onclick="ASMMMS2._mode(\'' + m[0] + '\')"><b>' + m[1] + '</b><span>' + m[2] + '</span></button>'; }).join('') + '</div>';
+    if (S.item) {
+      h += '<div class="jsz"><b>' + esc(S.item.name) + '</b><span class="hint">Sample size</span>' + [['w', 'W'], ['h', 'H'], ['d', 'D (with doors)'], ['skirting', 'Skirting']].filter(function (a) { return a[0] in S.inputs; }).map(function (a) {
+        return '<label>' + a[1] + ' <input type="number" value="' + esc(S.inputs[a[0]]) + '" onchange="ASMMMS2._in(\'' + a[0] + '\',this.value)"></label>'; }).join(' ') + '</div>';
+      if (S.mode === 'opts') h += optsHTML();
+      h += '<div class="bign">⚠ Please check the cutlist and adjust the rest of the parts manually if required.</div>';
+      h += S.warn.map(function (w) { return '<div class="warn">' + esc(w) + '</div>'; }).join('');
+      h += tableHTML();
+    } else h += '<div class="hint">Loading the item…</div>';
+    shell(h + '</div></div>');
+  }
+  function optsHTML() {
+    var h = '<div class="cohd"><b>Common options</b><span class="hint">— how your workshop builds</span><span class="sp" style="flex:1"></span><span class="hint">Applies to</span><div class="seg"><button class="' + (S.scope === 'all' ? 'on' : '') + '" onclick="ASMMMS2._scope(\'all\')">All my items</button><button class="' + (S.scope === 'fam' ? 'on' : '') + '" onclick="ASMMMS2._scope(\'fam\')">Only ' + esc(S.fam) + '</button></div></div><div class="opts">';
+    cardsFor().forEach(function (c) {
+      var body = '', nch = 0;
+      c.k.forEach(function (k) {
+        var s = S.std[k]; if (!s) return;
+        var now = val(k, S.fam), cg = now !== stdOf(k, S.fam); if (cg) nch++;
+        if (GROOVE_ONLY.indexOf(k) >= 0 && S.std.BK_SCREW && +val('BK_SCREW', S.fam) === 1) return;
+        if (SEG[k]) { body += '<div class="seg" style="margin:2px 0 8px">' + SEG[k].map(function (o) { return '<button class="' + (+now === o[0] ? 'on' : '') + '" onclick="ASMMMS2._set(\'' + k + '\',' + o[0] + ')">' + o[1] + '</button>'; }).join('') + '</div>'; return; }
+        if (CHECK.indexOf(k) >= 0) body += '<label class="nr"><span><input type="checkbox" ' + (+now === 1 ? 'checked' : '') + ' onchange="ASMMMS2._set(\'' + k + '\',this.checked?1:0)"> ' + esc(SHORT[k] || s.label || k) + '</span></label>';
+        else body += '<div class="nr"><span>' + esc(SHORT[k] || s.label || k) + '</span><input type="number" class="' + (cg ? 'cg' : '') + '" value="' + now + '" onchange="ASMMMS2._set(\'' + k + '\',this.value)"></div>';
+      });
+      var d = c.dia && DIA[c.dia] ? DIA[c.dia]() : null;
+      h += '<div class="opt"><h4>' + esc(c.t) + (nch ? '<span class="ch">' + nch + ' changed</span>' : '') + '</h4>' + (d ? '<div class="bkw"><div>' + body + d.cap + '</div>' + d.svg + '</div>' : body) + (c.note ? '<div class="nt">' + esc(c.note) + '</div>' : '') + '</div>';
+    });
+    return h + '</div>';
+  }
+  function key(o) { return (o.subItem || '') + '|' + o.component; }
+  function tableHTML() {
+    if (!S.rows || !S.base) return '<div class="hint" style="margin-top:10px">Working out the sizes…</div>';
+    var seen = {}, rows = S.rows.map(function (o, i) { var k = key(o), n = seen[k] = (seen[k] || 0) + 1; return { o: o, k: k, n: n - 1, i: i }; });
+    var bseen = {}, bmap = {}; S.base.forEach(function (o) { var k = key(o), n = bseen[k] = (bseen[k] || 0) + 1; bmap[k + '#' + (n - 1)] = o; });
+    var groups = []; rows.forEach(function (r) { var g = r.o.subItem || 'Carcass, doors and shelves'; var G = groups.find(function (x) { return x.g === g; }); if (!G) groups.push(G = { g: g, rows: [] }); G.rows.push(r); });
+    var edit = S.mode === 'size';
+    return groups.map(function (G) {
+      var nch = G.rows.filter(function (r) { var b = bmap[r.k + '#' + r.n]; return !b || b.w !== r.o.w || b.h !== r.o.h || b.qty !== r.o.qty; }).length;
+      return '<div class="gbox"><div class="gbh">' + esc(G.g) + '<span>' + G.rows.length + ' parts' + (nch ? ' · <b style="color:#9fc6ff">' + nch + ' changed</b>' : '') + '</span></div><table><thead><tr><th>Part</th><th>Qty</th><th>Original size</th><th></th><th>Now (my size)</th><th></th><th>Material</th></tr></thead><tbody>' +
+        G.rows.map(function (r) {
+          var b = bmap[r.k + '#' + r.n] || { w: '—', h: '—' }, o = r.o;
+          function cell(f) {
+            var c = b[f] !== o[f] ? 'bl' : '';
+            return edit ? '<input type="number" class="' + c + '" value="' + o[f] + '" onchange="ASMMMS2._type(' + r.i + ',\'' + f + '\',this.value)">' : '<span class="v ' + c + '">' + o[f] + '</span>';
+          }
+          var ask = S.ask && S.ask.i === r.i ? askHTML() : '';
+          return '<tr><td>' + esc(o.component) + '</td><td>' + o.qty + '</td><td class="og">' + b.w + '</td><td class="og">' + b.h + '</td><td class="nw">' + cell('w') + '</td><td class="nw">' + cell('h') + '</td><td class="og">' + esc(o.color || '') + '</td></tr>' + ask;
+        }).join('') + '</tbody></table></div>';
+    }).join('');
+  }
+  var CHIPS = ['Groove', 'Gap', 'Packing', 'Board thickness', 'Our standard'];
+  var LANGS = ['English', 'Hinglish', 'Hindi', 'Marathi', 'Gujarati', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Punjabi'];
+  function optRows(list, set) {
+    if (set) return '<div class="q" style="margin:3px 0">Are these your standards? ' + list.map(function (o) { return '<b style="color:#fff">' + esc(o.label) + '</b> <span style="color:var(--mut);text-decoration:line-through">' + o.from + '</span> → <b style="color:#7be08a">' + o.to + '</b>'; }).join(' · ') +
+      '<span class="sp" style="flex:1"></span><button class="btn pri" onclick="ASMMMS2._takeAll(\'all\')">Yes, all my items</button><button class="btn" onclick="ASMMMS2._takeAll(\'fam\')">Only ' + esc(S.fam) + '</button></div>';
+    return list.map(function (o, ix) {
+      return '<div class="q" style="margin:3px 0">Is this your standard? <b style="color:#fff">' + esc(o.label) + '</b> <span style="color:var(--mut);text-decoration:line-through">' + o.from + '</span> → <b style="color:#7be08a">' + o.to + '</b>' +
+        '<span class="sp" style="flex:1"></span><button class="btn pri" onclick="ASMMMS2._take(' + ix + ',\'all\')">Yes, all my items</button><button class="btn" onclick="ASMMMS2._take(' + ix + ',\'fam\')">Only ' + esc(S.fam) + '</button></div>'; }).join('');
+  }
+  function whyHTML() {
+    var a = S.ask, o = S.rows[a.i], w = a.why || {};
+    var h = '<div class="why"><div class="q"><span class="hint">Why is <b style="color:#fff">' + esc(o.component) + ' ' + (a.f === 'h' ? 'H' : 'W') + '</b> different?</span>' +
+      CHIPS.map(function (c) { return '<button class="chp ' + (w.chip === c ? 'on' : '') + '" onclick="ASMMMS2._chip(\'' + c + '\')">' + c + '</button>'; }).join('') +
+      '<select onchange="ASMMMS2._lang(this.value)">' + LANGS.map(function (l) { return '<option' + (l === (S.lang || 'English') ? ' selected' : '') + '>' + l + '</option>'; }).join('') + '</select></div>';
+    (w.hist || []).forEach(function (x) { h += '<div class="hint" style="margin-top:4px">' + esc(x.q) + ' → <b style="color:#ffd36b">' + esc(x.a) + '</b></div>'; });
+    if (w.busy) h += '<div class="aq">Working it out…</div>';
+    else if (w.err) h += '<div class="aq" style="color:#ff8a8a">' + esc(w.err) + '</div>';
+    else if (w.needsRule) h += '<div class="aq">No standard gives this size — your formula is different: <b style="color:#ffd36b">' + esc(w.needsRule) + '</b><div class="hint">This needs a change in the rules sheet.</div></div>';
+    else if (w.options) h += (w.explain ? '<div class="aq">' + esc(w.explain) + '</div>' : '') + optRows(w.options, true);
+    else if (w.q) h += '<div class="aq">' + esc(w.q) + '</div><div class="q">' + (w.qo || []).map(function (x, ix) { return '<button class="btn" onclick="ASMMMS2._answer(' + ix + ')">' + esc(x) + '</button>'; }).join('') + '</div>';
+    h += '<div class="q" style="margin-top:6px"><input class="tx" id="mm2-why" value="' + esc(w.text || '') + '" oninput="ASMMMS2._wtext(this.value)" placeholder="' + (w.q ? 'Type your answer, then press Enter' : 'Describe in your words, then press Enter — e.g. back goes in a 10 mm groove, 2 mm less each side') + '" onkeydown="if(event.key===\'Enter\'){event.preventDefault();ASMMMS2._why(this.value)}">' +
+      '<button class="btn" onclick="ASMMMS2._why(document.getElementById(\'mm2-why\').value)">Check ✓</button></div></div>';
+    return h;
+  }
+  function askHTML() {
+    var a = S.ask;
+    if (a.busy) return '<tr class="ask"><td colspan="7">Finding the standard behind this size…</td></tr>';
+    var top = !a.options || !a.options.length ? '<div class="q">No single standard makes this part ' + a.typed + '. Tell us why it is different below.</div>' : optRows(a.options);
+    return '<tr class="ask"><td colspan="7">' + top + whyHTML() + '<div class="q" style="margin-top:6px"><button class="btn" onclick="ASMMMS2._noask()">Cancel</button></div></td></tr>';
+  }
+  function why(text) {
+    var a = S.ask; if (!a) return; var w = a.why = a.why || { hist: [] };
+    text = String(text || '').trim(); w.text = '';
+    if (!text && !w.chip) { toast('Describe why, or pick a reason'); return; }
+    if (w.q) { w.hist.push({ q: w.q, a: text || w.chip }); }
+    var o = S.rows[a.i]; if (!o) return;
+    var seen = 0; for (var j = 0; j < a.i; j++) if (key(S.rows[j]) === key(o)) seen++;
+    var note = w.hist.length ? w.first : text; if (!w.hist.length) w.first = text;
+    w.busy = true; w.err = w.options = w.needsRule = null; render();
+    api('/new3d/ask', { catalogue: S.key, itemId: S.itemId, inputs: S.inputs, part: o.component, sub: o.subItem || '', nth: seen, field: a.f, typed: a.typed,
+      preview: preview(), chip: w.chip || '', note: note || '', lang: S.lang || 'English', history: w.hist }).then(function (x) {
+      if (!S || S.ask !== a) return;
+      var j = x.j || {}; w.busy = false; w.q = null; w.qo = null;
+      if (!j.success) w.err = j.message || j.error || 'Could not check right now';
+      else if (j.needsRule) w.needsRule = j.needsRule;
+      else if (j.options) { w.options = j.options; w.explain = j.explain || ''; }
+      else { w.q = j.question; w.qo = j.options || []; }
+      render();
+    });
+  }
+
+  /* ── actions ── */
+  function type(i, f, value) {
+    var o = S.rows[i]; if (!o) return;
+    var seen = 0; for (var j = 0; j < i; j++) if (key(S.rows[j]) === key(o)) seen++;
+    S.ask = { i: i, f: f, busy: true, typed: +value }; render();
+    api('/new3d/explain', { catalogue: S.key, itemId: S.itemId, inputs: S.inputs, part: o.component, sub: o.subItem || '', nth: seen, field: f, typed: +value, preview: preview() }).then(function (x) {
+      if (!S || !S.ask || S.ask.i !== i) return;
+      S.ask = { i: i, f: f, typed: +value, options: (x.j && x.j.options) || [] }; render();
+    });
+  }
+  function take(ix, scope) {
+    var o = S.ask && S.ask.options[ix]; if (!o) return;
+    var keep = S.scope; S.scope = scope === 'all' ? 'all' : 'fam'; setStd(o.name, o.to); S.scope = keep;
+    toast(o.label + ' is now ' + o.to);
+  }
+  function save(andClose) {
+    var data = preview();
+    api('/new3d/standards', { catalogue: S.key, mine: data }).then(function (o) {
+      if (!S) return;
+      if (!o.j.success) { toast(o.j.error || 'Could not save'); return; }
+      S.mine = o.j.mine || {}; S.draft = {}; S.hist = []; S.closing = false;
+      toast('Saved — every new 3D item now follows your standards');
+      try { ASMModule.recalcAll && ASMModule.recalcAll(); } catch (e) {}
+      if (andClose) close(); else recalc();
+    });
+  }
+
+  window.ASMMMS2 = {
+    open: open,
+    _close: tryClose, _discard: close, _stay: function () { S.closing = false; render(); },
+    _old: function () { close(); if (window.ASMCSA) ASMCSA.open(); },
+    _fam: function (f) { S.famSel = f; var l = S.items.filter(function (x) { return famOf(x.rule) === f; }); if (l.length) pick(l[0].id); else render(); },
+    _pick: pick, _mode: function (m) { S.mode = m; S.ask = null; render(); },
+    _scope: function (s) { S.scope = s; render(); },
+    _set: function (k, v) { if (v === '' || isNaN(+v)) return; setStd(k, v); },
+    _in: function (k, v) { if (v === '' || isNaN(+v)) return; S.inputs[k] = +v; recalc(); },
+    _undo: function () { var p = S.hist.pop(); if (p == null) return; S.draft = JSON.parse(p); S.ask = null; recalc(); },
+    _save: save, _type: type, _take: take, _why: why,
+    _chip: function (c) { var a = S.ask; if (!a) return; a.why = a.why || { hist: [] }; a.why.chip = a.why.chip === c ? '' : c; render(); },
+    _lang: function (l) { S.lang = l; },
+    _wtext: function (t) { var a = S.ask; if (!a) return; a.why = a.why || { hist: [] }; a.why.text = t; },
+    _answer: function (ix) { var w = S.ask && S.ask.why; if (w && w.qo) why(w.qo[ix]); },
+    _takeAll: function (scope) { var w = S.ask && S.ask.why; if (!w || !w.options) return; var keep = S.scope; S.scope = scope === 'all' ? 'all' : 'fam'; w.options.forEach(function (o) { setStd(o.name, o.to); }); S.scope = keep; toast('Standards updated'); }, _noask: function () { S.ask = null; render(); }
+  };
+})();
