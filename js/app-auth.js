@@ -21,7 +21,8 @@ async function refreshAuthUI(){
   const userChip   = document.getElementById('hdr-user');
   const signoutBtn = document.getElementById('hdr-signout-btn');
   const profileBtn = document.getElementById('hdr-profile-btn');
-  const emailEl    = document.getElementById('hdr-user-email');
+  const menuUser   = document.getElementById('mob-user');        // email sits at the top of the ☰ menu
+  const emailEl    = document.getElementById('mob-user-email');
 
   if(session){
     if(signinBtn)  signinBtn.style.display  = 'none';
@@ -29,6 +30,7 @@ async function refreshAuthUI(){
     if(signoutBtn) signoutBtn.style.display = '';
     if(profileBtn) profileBtn.style.display = '';
     if(emailEl)    emailEl.textContent      = session.user.email || '';
+    if(menuUser)   menuUser.style.display   = session.user.email ? '' : 'none';
     const mobSignin  = document.getElementById('mob-signin-btn');
     const mobSignout = document.getElementById('mob-signout-btn');
     if(mobSignin)  mobSignin.style.display  = 'none';
@@ -36,6 +38,7 @@ async function refreshAuthUI(){
   } else {
     if(signinBtn)  signinBtn.style.display  = '';
     if(userChip)   userChip.style.display   = 'none';
+    if(menuUser)   menuUser.style.display   = 'none';
     if(signoutBtn) signoutBtn.style.display = 'none';
     if(profileBtn) profileBtn.style.display = 'none';
     const mobSignin  = document.getElementById('mob-signin-btn');
@@ -86,6 +89,7 @@ function projectsKey(){
 function reloadProjects(){
   if(typeof projects === 'undefined') return;
   projects = JSON.parse(localStorage.getItem(projectsKey()) || '[]');
+  if(typeof syncProjectsFromServer === 'function') syncProjectsFromServer();
   const modal = document.getElementById('projects-modal');
   if(modal && modal.style.display !== 'none' && typeof renderProjectsList === 'function'){
     renderProjectsList();
@@ -99,6 +103,7 @@ if(supa){
     refreshAuthUI();
     reloadProjects();
     if(event === 'SIGNED_IN' && typeof fetchPlanAndFlags === 'function') fetchPlanAndFlags();
+    if(event === 'SIGNED_IN' && window.ECLPixel) ECLPixel.signedIn(session && session.user);
   });
 }
 

@@ -222,7 +222,7 @@ function useClientInProject(id){
 }
 
 // ══ EXPORT ══
-let _lastSheets=[], _lastUnfitted=[];
+let _lastSheets=[], _lastUnfitted=[], _lastSig='';   // _lastSig: the panel list these results were made from
 function exportCSV(){
   if(!_lastSheets.length){alert('Run optimizer first');return;}
   let csv='Sheet,Material,Sheet Size,Panel Label,Width,Height,Pos X,Pos Y,Rotated\n';
@@ -394,6 +394,9 @@ function saveProject(){
     kerf:   +document.getElementById('kerf').value||3,
     matchMat: document.getElementById('mat-toggle').checked,
   };
+  // A layout moved by hand cannot be made again with RUN, so it is saved with the cut list
+  if(typeof handEdited==='function' && handEdited() && _lastSig===layoutSig())
+    cutlistData.layout = { sheets:_lastSheets.map(({_cutSeq,...s})=>s), unfitted:_lastUnfitted };
 
   const isNew = document.getElementById('sp-existing-fields').style.display==='none';
 
@@ -413,7 +416,7 @@ function saveProject(){
       cutlists: [cutlistData],
     };
     projects.unshift(proj);
-    localStorage.setItem(projectsKey(), JSON.stringify(projects));
+    persistProject(proj);
     closeSaveProject();
     alert(`Saved: ${client} → "${cutlistData.name}"`);
   } else {
@@ -427,7 +430,7 @@ function saveProject(){
     const nextNum = proj.cutlists.length + 1;
     cutlistData.name = clNameEntered || `Cut List ${nextNum}`;
     proj.cutlists.push(cutlistData);
-    localStorage.setItem(projectsKey(), JSON.stringify(projects));
+    persistProject(proj);
     closeSaveProject();
     alert(`Saved: ${proj.client||proj.name} → "${cutlistData.name}"`);
   }
@@ -438,6 +441,7 @@ function openProjects(){
   if(s) s.value='';
   renderProjectsList();
   document.getElementById('projects-modal').style.display='flex';
+  if(typeof syncProjectsFromServer==='function') syncProjectsFromServer();
 }
 function closeProjects(){document.getElementById('projects-modal').style.display='none'}
 
@@ -527,6 +531,11 @@ function loadCutList(projId, clId){
   closeProjects();
   document.getElementById('results').style.display='none';
   document.getElementById('empty-state').style.display='flex';
+  if(cl.layout && cl.layout.sheets && cl.layout.sheets.length && typeof layoutSig==='function'){
+    _lastSig=layoutSig(); window._offcutSaved=0;
+    const lay=JSON.parse(JSON.stringify(cl.layout));
+    renderResults(lay.sheets, lay.unfitted||[], +document.getElementById('scale').value||1);
+  }
 }
 
 function deleteCutList(projId, clId){
@@ -535,7 +544,7 @@ function deleteCutList(projId, clId){
   const cl = proj.cutlists.find(c=>c.id===clId);
   if(!cl||!confirm(`Delete cut list "${cl.name}"?`)) return;
   proj.cutlists = proj.cutlists.filter(c=>c.id!==clId);
-  localStorage.setItem(projectsKey(), JSON.stringify(projects));
+  persistProject(proj);
   renderProjectsList();
 }
 
@@ -561,7 +570,7 @@ function duplicateProject(id){
   const p=projects.find(p=>p.id===id);if(!p)return;
   const copy={...JSON.parse(JSON.stringify(p)),id:Date.now(),name:p.name+' (Copy)',date:new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})};
   projects.unshift(copy);
-  localStorage.setItem(projectsKey(),JSON.stringify(projects));
+  persistProject(copy);
   renderProjectsList();
 }
 
@@ -569,7 +578,7 @@ function deleteProject(id){
   const p=projects.find(p=>p.id===id);if(!p)return;
   if(!confirm(`Delete "${p.name}" and all its cut lists? This cannot be undone.`))return;
   projects=projects.filter(p=>p.id!==id);
-  localStorage.setItem(projectsKey(),JSON.stringify(projects));
+  removeProjectRemote(id);
   renderProjectsList();
 }
 

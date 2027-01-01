@@ -1,0 +1,72 @@
+/* real3d-tab.js — the "Real 3D" tab. Opens real3d.html (js/real3d/) over the app, so nothing you were doing is lost.
+   Shown only when admin → Features → Real 3D is Testing (testers) or Live (everyone): class feat-real3d-off on <html>.
+   Real3D.host is what the page inside asks for: who is signed in, where the API is, which catalogue is open.
+   Load after app-asm.js and asm-features.js. */
+(function () {
+  'use strict';
+  var VER = '20261225b', el = null;
+  function asm() { return typeof ASMModule !== 'undefined' ? ASMModule : null; }
+  function ctx() { var m = asm(); try { return m && m.imageCtx ? m.imageCtx() : {}; } catch (e) { return {}; } }
+
+  var css = document.createElement('style');
+  css.textContent = [
+    '#r3-full{position:fixed;inset:0;z-index:2147483000;background:#3F0E40;display:flex;flex-direction:column}',
+    '#r3-full iframe{flex:1;border:0;width:100%;min-height:0;display:block;background:#3F0E40}',
+    '#r3-full .r3-bar{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 14px;background:#350d36;color:#fff;font-family:Lato,sans-serif}',
+    '#r3-full .r3-bar b{font-size:14px;font-weight:900}#r3-full .r3-l{display:flex;align-items:center;height:100%}',
+    '#r3-full .r3-x{background:none;border:0;color:#fff;font-size:18px;cursor:pointer;padding:6px 10px}',
+    '@media(max-width:900px){#r3-full .r3-bar{display:none}}'
+  ].join('\n');
+  document.head.appendChild(css);
+
+  function open() {
+    if (el) return;
+    if (!window.ASMFeatures || !ASMFeatures.on('real3d')) return;
+    el = document.createElement('div'); el.id = 'r3-full';
+    el.innerHTML = '<div class="r3-bar"><div class="r3-l"><b>Easy<span style="color:#ECB22E">CutList</span></b>' +
+      '<nav class="mod-tabs" aria-label="Modules"><button type="button" class="mod-tab" data-go="opt">OPTIMIZER</button>' +
+      '<button type="button" class="mod-tab" data-go="asm">CUTLIST BUILDER</button>' +
+      '<button type="button" class="mod-tab active" aria-pressed="true">REAL 3D</button>' +
+      '<button type="button" class="mod-tab lk-tab" data-go="lk">LAYOUTKARO</button></nav></div>' +
+      '<button type="button" class="r3-x" data-go="x" aria-label="Close Real 3D">&#10005;</button></div>' +
+      '<iframe title="Real 3D" allow="camera; microphone; gyroscope; accelerometer; magnetometer; xr-spatial-tracking; fullscreen" src="real3d.html?v=' + VER + '"></iframe>';
+    el.addEventListener('click', function (e) {
+      var go = e.target && e.target.getAttribute && e.target.getAttribute('data-go'); if (!go) return;
+      var m = asm(), page = document.getElementById('asm-fullpage'), up = page && page.style.display !== 'none';
+      close();
+      if (go === 'opt' && up && m) m.requestClose();
+      if (go === 'asm' && !up && m) m.openASM();
+      if (go === 'lk' && window.LayoutKaro) LayoutKaro.open();
+    });
+    document.body.appendChild(el);
+  }
+  function close() { if (el) { el.remove(); el = null; } }      // removing the page also switches the camera off
+
+  /* opened from a link (?tab=real3d): wait until we know whether this user may see it */
+  function openWhenReady() {
+    var n = 0, t = setInterval(function () {
+      if (window.ASMFeatures && ASMFeatures.on('real3d')) { clearInterval(t); open(); }
+      else if (++n > 40) clearInterval(t);
+    }, 250);
+  }
+
+  window.Real3D = {
+    open: open, close: close, openWhenReady: openWhenReady,
+    host: {
+      api: function () { return ctx().api; },
+      auth: function () { return ctx().auth || {}; },
+      uid: function () { try { return (CURRENT_USER && CURRENT_USER.id) || ''; } catch (e) { return ''; } },
+      catalogue: function () { return ctx().catalogue || ''; },
+      pricing: function () { close(); var m = asm(); if (m && m.showPricing) m.showPricing(); },
+      /* Real 3D project saved: if the Cutlist Builder has that project open, it must not save its older copy over it */
+      saved: function (id) { var m = asm(); if (m && m.projectId && String(m.projectId()) === String(id)) m.loadProject(id); },
+      /* show it in the Cutlist Builder; asks first when there is unsaved work */
+      openProject: function (id) {
+        var m = asm(); if (!m) return; close();
+        var page = document.getElementById('asm-fullpage'), up = page && page.style.display !== 'none' && page.offsetWidth;
+        Promise.resolve(up ? 0 : m.openASM()).then(function () { (m.openProject || m.loadProject)(id); });
+      },
+      close: close
+    }
+  };
+})();

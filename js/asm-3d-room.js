@@ -112,47 +112,54 @@ window.ASM3DRoom = (function () {
     scene.add(k1); scene.add(k2); scene.add(k3);
   }
 
-  /* ── the room ─────────────────────────────────────────────────── */
+  /* ── the room ───────────────────────────────────────────────────
+     o.mount is how far the item's underside sits above the floor: 0 for a
+     wardrobe that stands, ~1400 for a kitchen wall cabinet that hangs. The
+     ROOM drops by that amount rather than the item rising, so the model stays
+     at the origin and the camera, dimensions and drag planes are untouched. */
   function build(THREE, group, o) {
     for (var i = group.children.length - 1; i >= 0; i--) {
       var c = group.children[i]; group.remove(c);
       if (c.geometry) c.geometry.dispose();
     }
     if (!o.show) return;
-    var FL = 16000, WH = 3300;
+    var FL = 16000, WH = 3300, M = Number(o.mount) || 0;
     var zWall = -(o.D / 2 + 25), xWall = -(o.W / 2 + 1700);
 
     var floor = new THREE.Mesh(new THREE.PlaneGeometry(FL, FL),
       new THREE.MeshStandardMaterial({ map: woodTex(THREE), roughness: .72, metalness: 0 }));
-    floor.rotation.x = -Math.PI / 2; group.add(floor);
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -M; group.add(floor);
 
     var wm = new THREE.MeshStandardMaterial({ map: wallTex(THREE), roughness: .97, metalness: 0 });
     var wa = new THREE.MeshStandardMaterial({ map: wallTex(THREE), color: o.accent || 0x4E7FA6,
                                               roughness: .97, metalness: 0 });
     var bw = new THREE.Mesh(new THREE.PlaneGeometry(FL, WH), wm);
-    bw.position.set(0, WH / 2, zWall); group.add(bw);
+    bw.position.set(0, WH / 2 - M, zWall); group.add(bw);
     var lw = new THREE.Mesh(new THREE.PlaneGeometry(FL, WH), wa);
-    lw.rotation.y = Math.PI / 2; lw.position.set(xWall, WH / 2, 0); group.add(lw);
+    lw.rotation.y = Math.PI / 2; lw.position.set(xWall, WH / 2 - M, 0); group.add(lw);
 
     var sm = new THREE.MeshStandardMaterial({ color: 0xE4E1D9, roughness: .6 });
     var sb = new THREE.Mesh(new THREE.BoxGeometry(FL, 95, 22), sm);
-    sb.position.set(0, 47, zWall + 11); group.add(sb);
+    sb.position.set(0, 47 - M, zWall + 11); group.add(sb);
     var sl = new THREE.Mesh(new THREE.BoxGeometry(22, 95, FL), sm);
-    sl.position.set(xWall + 11, 47, 0); group.add(sl);
+    sl.position.set(xWall + 11, 47 - M, 0); group.add(sl);
   }
 
   /* ── panel materials ──────────────────────────────────────────── */
   // Schematic palette: one colour per role, for checking rules.
   var COL = {
-    carcass:0xc9a26b, side:0xbe9257, back:0x5b4a34, partition:0xa87a42, divider:0xCBAE7C,
-    shelf:0xe0c48f, halfshelf:0xD6A94F, vertical:0xb98f57, drawer:0x8a5be0,
-    bigdrawer:0xB07CF0, filler:0x8C7A5E, locker:0xE01E5A, lockerdoor:0xF0567F,
-    border:0x9aa77a, skirting:0x8a6a3e, door:0x7cc4ff
+    carcass:0xE3C79C, side:0xD7B07A, back:0xF7F7F4, partition:0xC99A5E, divider:0xE6CFA3,
+    shelf:0xF1DDB5, halfshelf:0xE8C27A, vertical:0xD2A66C, drawer:0x5F6F7F,
+    bigdrawer:0x708090, filler:0xA89474, locker:0xE01E5A, lockerdoor:0xF0567F,
+    border:0xB4C08F, skirting:0xA9895C, door:0x7cc4ff,
+    packing:0xEF9F27, runner:0x888780, drawerbox:0x9FE1CB
   };
+  // drawer parts keep their own colour in the realistic view too, so packing, runners and the box read apart
+  var DRW = { packing:0xE3A24A, runner:0xA3A7AE, drawerbox:0xCDE9DD };
   var LEGEND = [
-    ['Partition','#a87a42'], ['Divider shelf','#CBAE7C'], ['Vertical','#b98f57'],
-    ['Shelf','#e0c48f'], ['Half shelf','#D6A94F'], ['Channel filler','#8C7A5E'],
-    ['Small drawer','#8a5be0'], ['Big drawer','#B07CF0'], ['Locker','#E01E5A'], ['Door','#7cc4ff']
+    ['Partition','#C99A5E'], ['Divider shelf','#E6CFA3'], ['Vertical','#D2A66C'],
+    ['Shelf','#F1DDB5'], ['Half shelf','#E8C27A'], ['Channel filler','#A89474'],
+    ['Small drawer','#5F6F7F'], ['Drawer facia','#708090'], ['Packing','#EF9F27'], ['Runner','#888780'], ['Drawer box','#9FE1CB'], ['Locker','#E01E5A'], ['Door','#7cc4ff']
   ];
   // Roles that carry veneer on their outer face in realistic mode.
   var VENEER = { side:1, skirting:1, border:1, carcass:1 };
@@ -167,7 +174,9 @@ window.ASM3DRoom = (function () {
       return _mats[k];
     }
     var m;
-    if (role === 'knob' || role === 'rod') {
+    if (mode === 'real' && DRW[role]) {
+      m = new THREE.MeshStandardMaterial({ color: DRW[role], roughness: role === 'runner' ? .35 : .6, metalness: role === 'runner' ? .6 : .02 });
+    } else if (role === 'knob' || role === 'rod') {
       m = new THREE.MeshStandardMaterial({ color: 0xB9BDC4, roughness: .28, metalness: .8 });
     } else if (mode === 'real') {
       if (role === 'door') {

@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LayoutKaro · App</title>
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/base.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/projects.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/trace.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/generate.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/layouts.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/studio.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/export.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/editor.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/quote.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/quote-pdf.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/credits.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/account.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/my-models.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/cameras.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/elevation.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/paint.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/panels.css?v=3ce198ace4">
+<link rel="stylesheet" href="css/features/crm.css?v=3ce198ace4">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="ecl/lk-ecl.css?v=3ce198ace4">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html" style="color:inherit;text-decoration:none">Layout<b>Karo</b></a>
+  <nav class="nav" aria-label="Layout to 3D">
+    <button class="tab" data-s="projects">Projects</button>
+    <button class="tab" data-s="crm">CRM</button>
+    <button class="tab" data-s="studio"><span class="n">1</span>Studio</button>
+    <button class="tab" data-s="drawings"><span class="n">2</span>Drawings</button>
+    <button class="tab" data-s="editor"><span class="n">3</span>Unit editor</button>
+    <button class="tab" data-s="quote"><span class="n">4</span>Quote</button>
+    <button class="tab" data-s="admin">Admin</button>
+  </nav>
+  <button class="cred" id="credBtn" data-s="credits" aria-label="Credits">🪙 <span id="credN">2</span> <span id="credW">credits</span></button>
+  <span class="pill" id="modePill">LOCAL</span>
+  <button class="hamb" id="sbOpen" aria-label="Menu" aria-expanded="false" aria-controls="sideBar"><span></span><span></span><span></span></button>
+</header>
+<aside class="side" id="sideBar" hidden aria-label="Account menu"></aside><div class="side-dim" id="sideDim" hidden></div>
+
+<main class="wrap">
+
+<!-- PROJECTS -->
+<section data-screen="projects">
+  <div class="head"><div><h1>Layout projects</h1><p>One project = one house plan. Edits, re-generating layouts, 3D and quote revisions are free inside a project; <b>1 credit unlocks the quotation, cutting list and PDF</b>.</p></div></div>
+  <div id="pstart"></div>
+  <div class="plist" id="plist"></div>
+  <p style="margin:18px 0 0;font-size:12px;color:var(--ink2)"><button class="btn sm" id="resetDemo">Reset demo data</button></p>
+</section>
+
+<!-- CRM -->
+<section data-screen="crm" hidden>
+  <div class="head crm-head"><div><h1>Leads</h1><p>Every customer, their stage and responses. 2D, 3D and Quote open the customer's project in one click.</p></div><span class="sp"></span>
+    <input class="t" id="crmQ" type="search" placeholder="Search name, phone, area" aria-label="Search leads">
+    <button type="button" class="btn" id="crmImp">Import Google Sheet (CSV)</button><input type="file" id="crmFile" accept=".csv,text/csv" hidden>
+    <button type="button" class="btn gold" id="crmNew">+ New lead</button></div>
+  <div id="crmBody"></div>
+</section>
+
+<!-- PLAN -->
+<section data-screen="plan" hidden>
+  <div class="head"><div><h1 id="planTitle">Upload house plan</h1><p>Photo, scan or PDF. Every room is found and its printed size read automatically. The scale comes from those sizes.</p></div></div>
+  <div class="g2">
+    <div class="card">
+      <div class="card-h"><h2>Plan</h2><span class="sp"></span><span class="chip" id="planState">Waiting for plan</span></div>
+      <div class="cb" id="planArea"></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Rooms</h2></div>
+      <div class="cb" id="readArea"><p style="margin:0;color:var(--ink2);font-size:13px">Upload a plan, or use the sample, to see what gets read.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- LAYOUTS -->
+<section data-screen="layouts" hidden>
+  <div class="head"><div><h1>Furniture layouts</h1><p>Three layouts generated by rules (clearances, door swings, vastu). <b>Drag</b> a piece to move it, <b>R</b> or the rotate button to turn it. Clashes show in red.</p></div><span class="sp"></span><button class="btn gold" data-s="three">View in 3D →</button></div>
+  <div class="opts" id="opts"></div>
+  <div class="g2">
+    <div class="card">
+      <div class="card-h"><h2>Plan · drag to edit</h2><span class="sp"></span><button class="btn sm" id="rotBtn" disabled>⟳ Rotate</button><button class="btn sm" id="resetLay">Reset option</button></div>
+      <div class="plan2d" id="plan2d"></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+      <div class="card"><div class="card-h"><h2>Selected</h2></div><div class="cb" id="laySel"><p style="margin:0;color:var(--ink2);font-size:13px">Tap a piece on the plan.</p></div></div>
+      <div class="card"><div class="card-h"><h2>Checks</h2></div><div class="cb warn" id="warnBox"></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3D -->
+<section data-screen="three" hidden>
+  <div class="head"><div><h1>House in 3D</h1><p>Every cabinet is a Cutlist Builder item (gold tag), built from its own inputs. Grey pieces are loose furniture, not quoted.</p></div></div>
+  <div class="g2">
+    <div class="card" id="v1home">
+      <div class="card-h">
+        <h2>3D</h2><span class="sp"></span>
+        <div class="seg" role="group" aria-label="Room" id="roomSeg"><button data-room="all" aria-pressed="true">All</button><button data-room="Kitchen" aria-pressed="false">Kitchen</button><button data-room="Hall" aria-pressed="false">Hall</button><button data-room="Bed 1" aria-pressed="false">Bed 1</button><button data-room="Bed 2" aria-pressed="false">Bed 2</button></div>
+        <div class="seg" role="group" aria-label="Look"><button data-look="real" aria-pressed="true">Realistic</button><button data-look="basic" aria-pressed="false">Basic</button></div>
+        <div class="seg" role="group" aria-label="Walls"><button data-walls="doll" aria-pressed="true">Dollhouse</button><button data-walls="low" aria-pressed="false">Low walls</button><button data-walls="full" aria-pressed="false">Full</button></div>
+      </div>
+      <div class="view" id="v1"><div class="err" id="e1" hidden>The 3D viewer could not load. Check your connection and reload.</div><span class="hint" id="hint1">Drag to turn · scroll to zoom · click a piece to select</span>
+        <div class="walkbar"><button class="btn sm" id="walkBtn">▶ Walk-through</button><button class="btn sm" id="recBtn">● Record video</button></div></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Items</h2><span class="sp"></span><span class="chip gold" id="cnt"></span></div>
+      <div class="list" id="list"></div>
+      <div class="sel" id="selbox" hidden></div>
+    </div>
+  </div>
+</section>
+
+<!-- GENERATE (chat brief → plan options) -->
+<section data-screen="generate" hidden>
+  <div class="gen">
+    <aside class="g-left">
+      <div class="g-lh"><b>Generate a new floor plan</b><button class="btn sm" data-s="projects">✕</button></div>
+      <div class="g-msgs" id="gMsgs" aria-live="polite"></div>
+      <div class="g-sug" id="gSug"></div>
+      <div class="g-in"><textarea id="gIn" maxlength="300" rows="2" placeholder="Reply to LayoutKaro… e.g. 30x40 east facing 3bhk with pooja" aria-label="Reply"></textarea><div class="g-inb"><span id="gCount">0 / 300</span><button class="st-ic" id="gSend" aria-label="Send">↑</button></div></div>
+    </aside>
+    <div class="g-right" id="gRight"></div>
+  </div>
+</section>
+
+<!-- STUDIO (Maket-style editor) -->
+<section data-screen="studio" hidden>
+  <div class="studio" id="studio">
+    <aside class="st-left" id="stLeft" aria-label="Project"></aside>
+    <button class="st-ltog" id="stLeftTog" aria-label="Show or hide the left panel">‹</button>
+    <div class="st-canvas" id="stCanvas">
+      <svg id="stSvg" role="application" aria-label="Floor plan editor"></svg>
+      <div class="st3d" id="st3d" hidden></div>
+      <div class="st-top st-tl"><div class="seg st-seg" role="group" aria-label="View"><button data-dim="2d" aria-pressed="true">2D</button><button data-dim="3d" aria-pressed="false">3D</button></div><button type="button" class="st-pill st-retrace" id="stRetrace" data-next="retrace" hidden title="Open the plan tracing again to fix rooms">↩ Back to tracing</button>
+        <select class="st-in st-pill" id="st3view" hidden aria-label="3D view"><option value="iso">Isometric</option><option value="top">Overhead</option><option value="walk">Walk-through</option><option value="mass">Massing</option></select></div>
+      <div class="st-top st-tc"><button class="st-pill" id="stFloor" data-toast="One floor for now. Multi-floor plans come next.">Ground floor ▾</button></div>
+      <div class="st-top st-tr"><select class="st-in st-pill" id="st3walls" hidden aria-label="Walls in 3D" title="Walls: full, low or hidden"><option value="full">Walls ▮</option><option value="low">Walls ▁</option><option value="hide">No walls</option><option value="showall" hidden>Unhide</option></select><button class="st-ic" id="stUndo" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button><button class="st-ic" id="stRedo" aria-label="Redo" title="Redo (Ctrl+Y)">↷</button><button class="st-ic" data-menu="gear" aria-label="Settings" aria-expanded="false" title="Settings">⚙</button><button class="st-ic" id="stSnap" hidden aria-label="Save 3D image" title="Save 3D image">📷</button><button class="btn gold sm" id="stExport">⇪ Export</button></div>
+      <div class="st-tools" role="toolbar" aria-label="Tools">
+        <button class="tb" data-menu="rooms" aria-expanded="false">▭ Rooms ▾</button>
+        <button class="tb" data-menu="units" aria-expanded="false">▦ Units ▾</button>
+        <button class="tb" data-menu="objects" aria-expanded="false">⌂ Objects ▾</button>
+        <span class="st-sep"></span>
+        <button class="tb" data-tool="select" aria-pressed="true" title="Select (S)">➤ Select</button>
+        <button class="tb ic" data-tool="wall" aria-pressed="false" title="Draw wall (D)" aria-label="Draw wall">✎</button>
+        <button class="tb ic" data-tool="pan" aria-pressed="false" title="Move view (M)" aria-label="Move view">✥</button>
+        <button class="tb tb-cam" data-tool="cam" aria-pressed="false" title="Camera: place a view and take photos"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21 L3 5 Q12 1 21 5 Z"/><circle cx="12" cy="21" r="1.5" fill="currentColor"/></svg>Camera</button>
+      </div>
+      <div class="st-zoom"><button class="st-ic" id="stZin" aria-label="Zoom in">+</button><button class="st-ic" id="stZout" aria-label="Zoom out">−</button><button class="st-ic" id="stZfit" aria-label="Fit plan">⌖</button></div>
+      <div class="st-compass" title="North"><span id="stCompass">N<i>▲</i></span></div>
+      <div class="st-hint" id="stHint" hidden></div>
+      <div class="st-menu" id="stMenu" hidden></div>
+    </div>
+    <aside class="st-right" id="stPanel" aria-label="Properties"></aside>
+  </div>
+</section>
+
+<!-- DRAWINGS -->
+<section data-screen="drawings" hidden>
+  <div class="head"><div><h1>Room drawings</h1><p>Wall elevations and sections for every room, drawn from the same Cutlist Builder items as the 3D. <b>A–D</b> are the four walls; <b>X–X</b> and <b>Y–Y</b> cut through the room.</p></div><span class="sp"></span>
+    <div class="acts"><button class="btn" id="dwDxf">DXF</button><button class="btn gold" id="dwPdf">PDF · all sheets</button></div></div>
+  <div class="seg" role="group" aria-label="Room" id="dwRooms" style="margin-bottom:12px"></div>
+  <div class="g2" style="grid-template-columns:300px minmax(0,1fr)">
+    <div class="card"><div class="card-h"><h2>Key plan</h2></div><div class="cb" id="dwKey"></div>
+      <div class="cb" style="border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px" id="dwViews"></div></div>
+    <div class="card"><div class="card-h"><h2 id="dwTitle">Elevation</h2><span class="sp"></span><span class="chip" id="dwScale">1:25</span></div>
+      <div class="cb"><div class="sheet" id="dwSheet"></div></div></div>
+  </div>
+</section>
+
+<!-- EDITOR -->
+<section data-screen="editor" hidden>
+  <div class="head">
+    <div><small style="font-size:10.5px;font-weight:800;letter-spacing:.6px;color:var(--gold)" id="ed-cat"></small><h1 id="ed-name" style="margin:0"></h1></div>
+    <select class="t" id="ed-pick" aria-label="Item to edit"></select>
+    <span class="sp"></span>
+    <button class="btn" data-s="studio">← Studio</button>
+    <button class="btn gold" data-s="quote">Quote →</button>
+  </div>
+  <div class="ed">
+    <div class="inp" id="inp"></div>
+    <div class="card">
+      <div class="vtabs" role="tablist" aria-label="Item views">
+        <button class="vtab" role="tab" aria-selected="true" data-v="3d">3D view</button>
+        <button class="vtab" role="tab" aria-selected="false" data-v="front">Front elevation</button>
+        <button class="vtab" role="tab" aria-selected="false" data-v="int">Internal elevation</button>
+        <button class="vtab" role="tab" aria-selected="false" data-v="panels">Panels</button>
+        <button class="vtab" role="tab" aria-selected="false" data-v="cut">Output sizes</button>
+        <button class="vtab" role="tab" aria-selected="false" data-v="hw">Hardware</button>
+      </div>
+      <div class="pane" data-pane="3d"><div class="view" id="v2" style="height:min(56vh,520px);border-radius:10px"><span class="hint">Doors on the right are shown open so you can see inside</span></div></div>
+      <div class="pane" data-pane="front" hidden><div class="elev" id="elevF"></div></div>
+      <div class="pane" data-pane="int" hidden><div class="elev" id="elevI"></div></div>
+      <div class="pane" data-pane="panels" hidden><div id="xpBox"></div></div>
+      <div class="pane lockwrap" data-pane="cut" hidden><div class="lockc"><div class="tbl"><table id="cut"></table></div><div class="sum" id="cutsum"></div></div></div>
+      <div class="pane" data-pane="hw" hidden><div class="tbl"><table id="hwt"></table></div><p style="margin:8px 0 0;color:var(--ink2);font-size:12px">Hardware rows come from the catalogue item and follow shutters, drawers and the sliding system. They feed the quotation.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- QUOTE -->
+<section data-screen="quote" hidden>
+  <div class="head"><div><h1>Quotation</h1><p>Price = sq ft × rate × finish × carcass, plus hardware. Type over any size, qty, rate or hardware; ↺ auto goes back to the calculated value.</p></div><button class="btn gold" id="qNew">+ New quote</button></div>
+  <div class="g2 lockwrap" id="qwrap">
+    <div class="card lockc">
+      <div class="qhead">
+        <label>Client<input class="t" id="qc" value="Mr. Kulkarni · 2BHK, Kothrud"></label>
+        <label>Quote no.<input class="t" id="qn" style="width:130px"></label>
+        <label>Status<select class="t" id="qs"><option>Draft</option><option>Sent</option><option>Won</option><option>Lost</option></select></label>
+        <label>Kitchen priced by<select class="t" id="qk"><option value="sqft">Sq ft (front)</option><option value="rft">Running ft</option></select></label>
+        <label>Hardware<select class="t" id="qhw"><option value="sep">Own column</option><option value="inc">Included in rate</option><option value="off">Not in quote</option></select></label>
+        <span class="sp"></span>
+        <div class="acts"><button class="btn" id="qUndo" title="Undo (Ctrl+Z)">↶</button><button class="btn" id="qRedo" title="Redo (Ctrl+Y)">↷</button><button class="btn" id="qRev">Save revision</button><button class="btn" id="qShare">Share link</button><button class="btn" id="qOpt">Send to Optimizer</button><button class="btn" id="qCo" title="Company name, logo, terms">Company</button><button class="btn" id="qDxf">DXF</button><button class="btn gold" id="qPdf">PDF</button></div>
+      </div>
+      <div class="qfmt" id="qfmt"></div>
+      <div class="tbl"><table id="qt"></table></div>
+    </div>
+    <div class="lockc" style="display:flex;flex-direction:column;gap:14px;min-width:0">
+      <div class="card"><div class="card-h"><h2>Total</h2><span class="sp"></span><span class="chip" id="qver"></span></div><div class="tot" id="tot"></div></div>
+      <div class="card"><div class="card-h"><h2>Rate card</h2></div><p style="margin:0;padding:10px 14px 0;color:var(--ink2);font-size:12.5px">These start as sample rates. Type your own; your next projects will start with them.</p><div class="rates" id="rates"></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- CREDITS -->
+<section data-screen="credits" hidden>
+  <div class="head"><div><h1>Credits</h1><p>1 credit = 1 house plan project, up to 3BHK (bigger homes use 2). Credits from packs last 12 months; plan credits refresh every month. All prices + 18% GST.</p></div></div>
+  <div class="card"><div class="bal"><div><div style="font-size:12px;color:var(--ink2);font-weight:700;letter-spacing:.5px;text-transform:uppercase">Balance</div><big id="balN">2</big></div><div style="color:var(--ink2);font-size:13px;max-width:52ch">Viewing plans, layouts and 3D is free. A credit is used only when you unlock a project's quotation, cutting list and PDF.</div></div></div>
+  <div class="secth">Credit packs <span class="chip">one-time · UPI, card, netbanking</span></div>
+  <div class="packs" id="packs"></div>
+  <div class="secth">Monthly plans <div class="seg" role="group" aria-label="Billing"><button data-bill="m" aria-pressed="true">Monthly</button><button data-bill="y" aria-pressed="false">Yearly · save 25%</button></div></div>
+  <div class="packs" id="plans"></div>
+  <div class="secth">Credit history</div>
+  <div class="card"><div class="tbl"><table id="ledger"></table></div></div>
+</section>
+
+<!-- ADMIN -->
+<section data-screen="admin" hidden>
+  <div class="head"><div><h1>Admin · credits</h1><p>For WhatsApp and bank-transfer sales: find the user, add credits, note the payment reference. Every change is logged.</p></div></div>
+  <div class="g2">
+    <div class="card">
+      <div class="card-h"><h2>Users</h2><span class="sp"></span><input class="t" id="aq" placeholder="Search name, email or phone" aria-label="Search users" style="width:240px"></div>
+      <div class="tbl"><table id="aus"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Add credits</h2></div>
+      <div class="cb" style="display:flex;flex-direction:column;gap:10px" id="aform"></div>
+    </div>
+  </div>
+  <div class="secth">CRM · lead stages</div>
+  <div class="card" style="margin-bottom:14px"><div class="tbl" id="crmStages"></div></div>
+  <div class="secth">Admin log</div>
+  <div class="card"><div class="tbl"><table id="alog"></table></div></div>
+</section>
+</main>
+
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true"><div class="mcard" id="mcard"></div></div>
+<div class="toast" id="toast" hidden></div>
+<!-- core -->
+<!-- engine: pricing, parts, plan model -->
+<!-- 3D + drawings -->
+<!-- features (one folder each; they talk only through LK hooks) -->
+<!-- boot -->
+<!-- made by tools/lk-sync.js: do not edit here -->
+<script src="ecl/lk-ecl.js?v=3ce198ace4"></script>
+<script>LKE.boot("3ce198ace4", [
+ "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
+ "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js",
+ "js/config.js?v=3ce198ace4",
+ "js/core/registry.js?v=3ce198ace4",
+ "js/core/util.js?v=3ce198ace4",
+ "js/data/catalogue.js?v=3ce198ace4",
+ "js/data/layout-options.js?v=3ce198ace4",
+ "js/data/sample-plan.js?v=3ce198ace4",
+ "js/data/presets.js?v=3ce198ace4",
+ "js/core/store.js?v=3ce198ace4",
+ "js/core/api.js?v=3ce198ace4",
+ "js/core/lock.js?v=3ce198ace4",
+ "js/engine/geometry.js?v=3ce198ace4",
+ "js/engine/doors.js?v=3ce198ace4",
+ "js/engine/parts.js?v=3ce198ace4",
+ "js/engine/hardware.js?v=3ce198ace4",
+ "js/engine/pricing.js?v=3ce198ace4",
+ "js/engine/plan/plan-model.js?v=3ce198ace4",
+ "js/engine/plan/vastu.js?v=3ce198ace4",
+ "js/engine/plan/furnish.js?v=3ce198ace4",
+ "js/engine/plan/openings.js?v=3ce198ace4",
+ "js/engine/plan/clash.js?v=3ce198ace4",
+ "js/engine/plan-generator.js?v=3ce198ace4",
+ "js/three/materials.js?v=3ce198ace4",
+ "js/three/items3d.js?v=3ce198ace4",
+ "js/three/viewer.js?v=3ce198ace4",
+ "js/three/house3d.js?v=3ce198ace4",
+ "js/three/walkthrough.js?v=3ce198ace4",
+ "js/drawings/item-elevation.js?v=3ce198ace4",
+ "js/drawings/room-drawings.js?v=3ce198ace4",
+ "js/features/projects/projects.js?v=3ce198ace4",
+ "js/features/trace/trace-engine.js?v=3ce198ace4",
+ "js/features/trace/trace-screen.js?v=3ce198ace4",
+ "js/features/generate/generate.js?v=3ce198ace4",
+ "js/features/layouts/layouts.js?v=3ce198ace4",
+ "js/features/layouts/view3d.js?v=3ce198ace4",
+ "js/features/studio/studio-core.js?v=3ce198ace4",
+ "js/features/studio/studio-render.js?v=3ce198ace4",
+ "js/features/studio/studio-edit.js?v=3ce198ace4",
+ "js/features/studio/studio-pointer.js?v=3ce198ace4",
+ "js/features/studio/studio-screen.js?v=3ce198ace4",
+ "js/features/studio/studio-panel.js?v=3ce198ace4",
+ "js/features/studio/studio-menus.js?v=3ce198ace4",
+ "js/features/studio/studio-context-menu.js?v=3ce198ace4",
+ "js/features/studio/studio-3d.js?v=3ce198ace4",
+ "js/features/studio/studio-3d-edit.js?v=3ce198ace4",
+ "js/features/studio/studio-3d-walls.js?v=3ce198ace4",
+ "js/features/studio/studio-cameras.js?v=3ce198ace4",
+ "js/features/studio/studio-ai-render.js?v=3ce198ace4",
+ "js/features/studio/studio-elevation.js?v=3ce198ace4",
+ "js/features/editor/editor-panels.js?v=3ce198ace4",
+ "js/features/studio/studio-paint.js?v=3ce198ace4",
+ "js/features/crm/crm.js?v=3ce198ace4",
+ "js/features/export/export-dialog.js?v=3ce198ace4",
+ "js/features/export/export-sketchup.js?v=3ce198ace4",
+ "js/features/my-models/my-models.js?v=3ce198ace4",
+ "js/features/drawings/drawings.js?v=3ce198ace4",
+ "js/features/editor/editor.js?v=3ce198ace4",
+ "js/features/quote/quote-format.js?v=3ce198ace4",
+ "js/features/quote/quote-screen.js?v=3ce198ace4",
+ "js/features/quote/quote-edit.js?v=3ce198ace4",
+ "js/features/quote/quote-move.js?v=3ce198ace4",
+ "js/features/quote/quote-add.js?v=3ce198ace4",
+ "js/features/quote/quote-new.js?v=3ce198ace4",
+ "js/features/quote/quote-viewer.js?v=3ce198ace4",
+ "js/features/quote-pdf/company.js?v=3ce198ace4",
+ "js/features/quote-pdf/customer.js?v=3ce198ace4",
+ "js/features/quote-pdf/pdf-pictures.js?v=3ce198ace4",
+ "js/features/quote-pdf/quote-pdf.js?v=3ce198ace4",
+ "js/features/account/sidebar.js?v=3ce198ace4",
+ "js/features/account/portal.js?v=3ce198ace4",
+ "js/features/my-models/model-finish.js?v=3ce198ace4",
+ "js/features/projects/project-bar.js?v=3ce198ace4",
+ "js/features/account/credits.js?v=3ce198ace4",
+ "js/features/account/admin.js?v=3ce198ace4",
+ "ecl/lk-ecl-after.js?v=3ce198ace4",
+ "js/app.js?v=3ce198ace4"
+]);</script>
+</body>
+</html>

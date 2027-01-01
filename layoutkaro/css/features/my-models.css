@@ -1,0 +1,21 @@
+/* LayoutKaro · my 3D models */
+.mi-prev{height:260px;border-radius:10px;background:#1A1A1D;display:flex;align-items:center;justify-content:center;color:var(--ink2);font-size:13px;overflow:hidden}.mi-prev canvas{display:block}
+
+/* finishes editor */
+.fn-card{width:min(1040px,94vw)!important;max-width:none!important}
+.fn-wrap{display:grid;grid-template-columns:1fr 280px;gap:14px;min-height:440px}
+.fn-view{background:#1A1A1D;border-radius:12px;overflow:hidden;min-height:440px;cursor:pointer}
+.fn-side{display:flex;flex-direction:column;gap:10px}
+.fn-side h5{margin:6px 0 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.fn-hint{margin:0;color:var(--ink2);font-size:12.5px;line-height:1.45}
+.fn-sel{font-size:13px;font-weight:600;color:var(--gold,#ECB22E)}
+.fn-sw{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.fn-sw button,.fn-sw label{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:9px;border:1px solid var(--line,#333);background:transparent;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.fn-sw button:hover,.fn-sw label:hover{border-color:#ECB22E}
+.fn-sw span{width:22px;height:22px;border-radius:5px;flex:none;display:grid;place-items:center;border:1px solid rgba(255,255,255,.15)}
+.fn-sw b{font-weight:500;line-height:1.2}
+.fn-orig{background:repeating-linear-gradient(45deg,#ddd 0 4px,#999 4px 8px)}
+.mm-list{display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto}
+.mm-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line,#333);border-radius:10px}
+.mm-row small{display:block;color:var(--ink2);font-size:12px;margin-top:2px}
+@media (max-width:760px){.fn-wrap{grid-template-columns:1fr}}

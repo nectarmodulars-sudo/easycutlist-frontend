@@ -1,0 +1,43 @@
+/* LayoutKaro · wall elevation editor (js/features/studio/studio-elevation.js) */
+.elv-view{position:fixed;inset:0;z-index:88;background:#141317;display:flex;flex-direction:column;color:var(--ink)}
+.elv-view[hidden]{display:none}
+.elv-h{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.elv-h b{font-size:15px}.elv-h i{flex:1}
+.elv-tabs{display:flex;gap:4px;flex-wrap:wrap}
+.elv-tabs button{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;padding:6px 10px;border-radius:8px;cursor:pointer;min-height:36px}
+.elv-tabs button small{color:var(--ink2);font-weight:400}
+.elv-tabs button[aria-selected="true"]{border-color:var(--gold);background:#ECB22E22}
+.elv-b{flex:1;min-height:0;display:flex;gap:14px;padding:14px}
+.elv-draw{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;overflow:auto}
+.elv-draw svg{width:100%;height:auto;background:#1c1b20;border-radius:8px;touch-action:none;user-select:none}
+#evSvg{max-height:calc(100vh - 110px)}
+.ev-cap{font-size:3px;fill:#a59f95}
+.elv-hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
+.elv-side{width:270px;flex-shrink:0;display:flex;flex-direction:column;gap:9px;border-left:1px solid var(--line);padding-left:14px;overflow:auto}
+.elv-side p{margin:0;font-size:12px;line-height:1.45}
+.elv-name{font-size:14px}
+.elv-f{display:grid;grid-template-columns:96px 1fr auto;align-items:center;gap:6px;font-size:12.5px}
+.elv-f input{min-width:0}.elv-f small{color:var(--ink2)}
+.ev-wall{fill:#D6CFC3;stroke:#8f8678;stroke-width:.3}
+.ev-wallp{fill:#8f8678}
+.ev-floor{stroke:#cfc7bb;stroke-width:.6}
+.ev-u{cursor:grab}.ev-u.lift{cursor:move}
+.ev-u rect{stroke:#2b2a2e;stroke-width:.25}
+.ev-u.on rect{stroke:var(--gold);stroke-width:.9}
+.ev-u:focus{outline:none}.ev-u:focus-visible rect{stroke:var(--gold);stroke-width:.9}
+.ev-ln{stroke:#2b2a2e;stroke-width:.2;stroke-opacity:.7}
+.ev-t{font-size:3.2px;text-anchor:middle;fill:#1b1a1e;font-weight:600;pointer-events:none;paint-order:stroke;stroke:#ffffffb0;stroke-width:.6px}
+.ev-t.s{font-size:2.6px;font-weight:500}
+.ev-dim{stroke:#3b82f6;stroke-width:.25}
+.ev-g{font-size:2.8px;text-anchor:middle;fill:#2563eb;font-weight:600;pointer-events:none}
+.ev-g.l{text-anchor:start}
+.ev-fill{cursor:pointer}
+.ev-fill rect{fill:#3b82f6}.ev-fill text{font-size:2.6px;fill:#fff;text-anchor:middle;font-weight:700;pointer-events:none}
+.ev-fill:hover rect,.ev-fill:focus-visible rect{fill:#1d4ed8}.ev-fill:focus{outline:none}
+.ev-tv{stroke:#2b2a2e;stroke-width:.25;cursor:pointer}.ev-tv.on{stroke:var(--gold);stroke-width:.9}
+@media (max-width:900px){.elv-b{flex-direction:column}.elv-side{width:auto;border-left:0;padding-left:0}}
+.ev-h rect{fill:transparent}.ev-h polygon{fill:var(--gold);stroke:#1a1408;stroke-width:.35;stroke-linejoin:round}
+.ev-h:hover polygon{fill:#fff}.ev-h.ew{cursor:ew-resize}.ev-h.ns{cursor:ns-resize}
+.elv-auto{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--ink2);cursor:pointer}
+#evSvg{overflow:visible}
+.ev-dp{font-size:3px;font-weight:700;text-anchor:middle;fill:#1b1a1e;stroke:#fff;stroke-opacity:.75;stroke-width:.7px;paint-order:stroke;pointer-events:none}

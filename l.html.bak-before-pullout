@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Locate part — EasyCutList</title>
+<link rel="icon" href="favicon.png">
+<!-- Opened by the QR on a panel sticker (23 Dec 2026): l.html?<code>.<item>.<row>.<piece>
+     View only, no login. Data: GET /asm/locate/<code>/<item>. Which part: js/asm-locate.js find(). -->
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:#14171a;color:#eef0f2;font:15px/1.45 system-ui,-apple-system,Roboto,Arial,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+header{padding:10px 16px 10px;background:#1d2125;border-bottom:1px solid #353a40}
+.br{color:#f5b301;font-weight:700;font-size:13px}
+h1{font-size:21px;line-height:1.2;margin:2px 0}
+.sz{font-size:17px;font-weight:600}
+.it{color:#b6bdc5;font-size:14px}
+#v{flex:1;min-height:0;position:relative;background:#a9a69f;touch-action:none}
+#v canvas{display:block;width:100%;height:100%}
+#lab{position:absolute;transform:translate(-50%,-50%);background:#14171a;color:#fff;border:1px solid #e8251a;border-radius:6px;padding:2px 7px;font-size:13px;font-weight:600;white-space:nowrap;pointer-events:none;display:none}
+footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#1d2125;border-top:1px solid #353a40}
+#w{font-size:18px;font-weight:700;color:#7cc4ff;line-height:1.3}
+#n{color:#b6bdc5;font-size:14px;margin-top:2px}
+.bt{display:flex;gap:8px;margin-top:10px}
+button{flex:1;min-height:44px;border:1px solid #565e67;border-radius:8px;background:#2a2f35;color:#eef0f2;font:600 15px inherit;font-family:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#f5b301;border-color:#f5b301;color:#2b1d00}
+button:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;padding:24px;background:#14171a}
+#msg button{flex:none;padding:0 22px}
+@media (orientation:landscape) and (max-height:520px){body{display:grid;grid-template-columns:minmax(230px,34%) 1fr;grid-template-rows:auto 1fr}#v{grid-column:2;grid-row:1/3}footer{border-top:0}}
+</style>
+</head>
+<body>
+<header><div class="br">EasyCutList</div><h1 id="t">Locate part</h1><div class="sz" id="s"></div><div class="it" id="i"></div></header>
+<div id="v"><div id="lab"></div><div id="msg" role="status">Opening the 3D…</div></div>
+<footer><div id="w" aria-live="polite"></div><div id="n"></div>
+<div class="bt"><button id="bd" aria-pressed="false">Show doors</button><button id="bw">Whole unit</button><button id="bp">This part</button></div></footer>
+<script src="js/rule-engines/manifest.js"></script>
+<script src="js/asm-3d-room.js"></script>
+<script src="js/asm-3d-core.js?v=20261223b"></script>
+<script src="js/asm-locate.js?v=20261223b"></script>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)}, local=/^(localhost|127\.0\.0\.1)$/.test(location.hostname), API=local?'http://localhost:3001/asm':'https://api.easycutlist.com/asm';
+  var a=location.search.replace(/^\?/,'').split('&')[0].split('.'), T3='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', OC='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js';
+  function txt(id,v){$(id).textContent=v||''}
+  function say(m,again){var e=$('msg');e.style.display='flex';e.textContent=m;if(again){var b=document.createElement('button');b.textContent='Try again';b.onclick=function(){location.reload()};e.appendChild(b)}}
+  function js(u){return new Promise(function(ok,no){var s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=function(){no(new Error('net'))};document.head.appendChild(s)})}
+  function nice(s){s=String(s||'').toLowerCase().replace(/\bdwr\b/g,'drawer');return s.charAt(0).toUpperCase()+s.slice(1)}
+  function r(v){return Math.round(v*10)/10}
+  function no3d(m){$('v').style.background='#14171a';say(m);document.querySelector('.bt').style.display='none'}
+  // the engine's own words, for a carpenter: "Bay 1 · right of split · 462.5 wide · 1566 mm from the inside floor"
+  function plain(w){
+    var m;
+    w=String(w||'');
+    if((m=/^(Bay \d+) · (\d+)–(\d+) mm/.exec(w)))return m[1]+(+m[2]?', starts '+m[2]+' mm above the inside floor':', stands on the inside floor');
+    if((m=/^(Bay \d+)(?: · (left|right) of split)?.*?(\d+) mm from the inside floor/.exec(w)))return m[1]+(m[2]?', '+m[2]+' side':'')+(+m[3]?', '+m[3]+' mm above the inside floor':', on the inside floor');
+    if((m=/^(Bay \d+) · \d+ high · left gap ([\d.]+)/.exec(w)))return m[1]+', '+m[2]+' mm from the left';
+    return w.replace(/ · /g,', ');
+  }
+  if(!/^[A-Za-z0-9]{10}$/.test(a[0]||'')||!/^\d+$/.test(a[1]||'')||!/^\d+$/.test(a[2]||'')){document.querySelector('footer').style.display='none';return say('This QR is not valid. Scan the QR on a panel sticker.')}
+
+  fetch(API+'/locate/'+a[0]+'/'+a[1]).then(function(x){return x.json().then(function(j){if(!x.ok||!j.success)throw Object.assign(new Error(j.error||'This part could not be opened.'),{said:true});return j.item})}).then(function(it){
+    var q=it.rows[+a[2]], piece=Math.max(1,+a[3]||1); if(!q)throw Object.assign(new Error('This QR is not valid.'),{said:true});
+    txt('t',nice(q.c)+(q.q>1?' ('+Math.min(piece,q.q)+' of '+q.q+')':'')); document.title=nice(q.c)+' — EasyCutList';
+    txt('s',r(q.w)+' × '+r(q.h)+' mm'+(q.m&&!/^material$/i.test(q.m)?' · '+q.m:'')); txt('i',[it.room,it.name].filter(Boolean).join(' · '));
+    if(!it.rule||!ASM3D.available(it.rule))return no3d('This item has no 3D. Find it by its name and size.');
+    return ASM3D.solveOnly({ruleCode:it.rule,inputs:it.inputs,item:it.name,std3d:it.std3d}).then(function(o){return js(T3).then(function(){return js(OC)}).then(function(){draw(o,q,piece)})});
+  }).catch(function(e){if(!e.said)console.error(e);say(e.said?e.message:'Could not open the 3D. Check the internet.',!e.said)});
+
+  function draw(o,q,piece){
+    var T=THREE,p=o.p,parts=o.res.parts,f=ECLLocate.find(parts,q,piece),on={};f.idx.forEach(function(i){on[i]=1});
+    var where=f.where; if(!where&&(f.idx.length||f.near.length)&&o.def.where)try{where=plain(o.def.where(o.state,{move:f.move,key:f.key},o.res))}catch(e){}
+    var found=f.idx.length>0||f.extra.length>0, isDoor=f.idx.length>0&&parts[f.idx[0]].role==='door', doors=isDoor, faint={}; f.near.forEach(function(i){faint[i]=1});
+    txt('w',found?(where||'Shown in blue'):(where||'This part is not drawn in the 3D'));
+    txt('n',!found?'Find it by its name and size.':f.what?f.what+'. Shown in blue.':f.drawer?'This piece belongs to the drawer in blue.':where?'The blue part in the picture.':'');
+    if(!found)$('bp').style.display='none';
+    $('msg').style.display='none';
+
+    var el=$('v'),R=new T.WebGLRenderer({antialias:true}); R.setPixelRatio(Math.min(devicePixelRatio||1,2)); el.insertBefore(R.domElement,el.firstChild);
+    var sc=new T.Scene(),cam=new T.PerspectiveCamera(40,1,10,60000),ct=new T.OrbitControls(cam,R.domElement); ct.enableDamping=false; ct.maxPolarAngle=Math.PI*.6;
+    ASM3DRoom.lights(T,sc); sc.background=new T.Color(0xb3b0a9);
+    var room=new T.Group();sc.add(room);ASM3DRoom.build(T,room,{W:p.W,H:p.H,D:p.D,show:true,mount:o.res.mount||0});
+    var gr=new T.Group();sc.add(gr);var blue=new T.MeshBasicMaterial({color:0x2f8fff,transparent:true,opacity:.62,depthTest:false,depthWrite:false}),line=new T.LineBasicMaterial({color:0x0b5fd0,depthTest:false}),ed=new T.LineBasicMaterial({color:0x5a5148,transparent:true,opacity:.35}),B=new T.Box3();
+    var doorEls=[], glass=new T.MeshStandardMaterial({color:0x9fb0c0,transparent:true,opacity:.22,depthWrite:false}), F=new T.Box3();
+    // boards the 3D itself does not draw (drawers shown only as a front)
+    f.extra.forEach(function(x){var g=new T.BoxGeometry(x.w,x.h,x.d),b=new T.Mesh(g,blue),l=new T.LineSegments(new T.EdgesGeometry(g),line);b.renderOrder=998;l.renderOrder=999;b.position.set(x.x,x.y,x.z);l.position.copy(b.position);gr.add(b);gr.add(l);b.updateMatrixWorld(true);B.expandByObject(b)});
+    parts.forEach(function(pt,i){
+      if(pt.role==='zone'||(pt.role==='knob'&&f.near.length&&pt.key!=null&&f.near.some(function(j){return parts[j].key===pt.key})))return;
+      var g=new T.BoxGeometry(Math.max(pt.w,1),Math.max(pt.h,1),Math.max(pt.d,1)),m=new T.Mesh(g,pt.role==='door'?ASM3DRoom.material(T,'door','schem',34):ASM3DRoom.faces(T,pt,p.H,'schem',34)),h=new T.Object3D(); if(faint[i]){m.material=glass;m.renderOrder=5}
+      h.add(m);h.add(new T.LineSegments(new T.EdgesGeometry(g),ed));h.children.forEach(function(c){c.position.set(pt.x,pt.y,pt.z)});
+      if(pt.pivot){h.position.set(pt.pivot.x,pt.pivot.y,pt.pivot.z)}
+      gr.add(h);
+      if(faint[i]){h.updateMatrixWorld(true);F.expandByObject(m)}
+      var front=pt.role==='door'||(pt.role==='knob'&&pt.pivot);
+      if(front&&!on[i]){doorEls.push(h);h.visible=doors}
+      if(on[i]){var b=new T.Mesh(g,blue),l=new T.LineSegments(new T.EdgesGeometry(g),line);b.renderOrder=998;l.renderOrder=999;b.position.copy(m.position);l.position.copy(m.position);h.add(b);h.add(l);h.updateMatrixWorld(true);B.expandByObject(b)}
+    });
+    // height of a shelf above the inside floor: the red line a carpenter measures
+    var lab=$('lab'),lp=null,fl=parts.filter(function(x){return x.key==='cb:0'})[0];
+    if(found&&/shelf$/.test(f.role)&&fl&&f.places===1){
+      var y0=fl.y+fl.h/2,y1=B.min.y,x=B.max.x-30,z=B.max.z+6;
+      if(y1-y0>40){var P=[[x,y0],[x,y1],[x-22,y0],[x+22,y0],[x-22,y1],[x+22,y1]].map(function(c){return new T.Vector3(c[0],c[1],z)});var L=new T.LineSegments(new T.BufferGeometry().setFromPoints(P),new T.LineBasicMaterial({color:0xe8251a,depthTest:false}));L.renderOrder=1000;gr.add(L);lp=new T.Vector3(x,(y0+y1)/2,z);lab.textContent=Math.round(y1-y0)+' mm'}
+    }
+    function view(part){
+      var c=new T.Vector3(0,p.H*.5,p.D*.1),w=p.W*1.25,h=p.H*1.2;
+      if(part&&found){var Z=B.clone();if(!F.isEmpty())Z.union(F);var s=Z.getSize(new T.Vector3());Z.getCenter(c);w=Math.min(p.W*1.25,Math.max(s.x*2.4,500));h=Math.min(p.H*1.2,Math.max(s.y*1.8,600))}
+      var tn=Math.tan(cam.fov*Math.PI/360),d=Math.max(h/(2*tn),w/(2*tn*cam.aspect))+p.D*.6,back=f.idx.length&&parts[f.idx[0]].role==='side'&&parts[f.idx[0]].x<0?-1:1,v=new T.Vector3(part&&f.near.length?.62:.3*back,part&&f.near.length?.5:.14,1).normalize();
+      ct.target.copy(c);cam.position.copy(c).addScaledVector(v,d);ct.update();paint();
+    }
+    function paint(){R.render(sc,cam);if(lp){var v=lp.clone().project(cam);lab.style.display=v.z<1?'block':'none';lab.style.left=(v.x+1)/2*el.clientWidth+'px';lab.style.top=(1-v.y)/2*el.clientHeight+'px'}}
+    function size(){var w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();paint()}
+    ct.addEventListener('change',paint);size();view(false);
+    addEventListener('resize',function(){size();view(false)});
+    if(!doorEls.length)$('bd').style.display='none';
+    function lb(){$('bd').textContent=doors?'Hide doors':'Show doors';$('bd').setAttribute('aria-pressed',doors)}lb();
+    $('bd').onclick=function(){doors=!doors;doorEls.forEach(function(h){h.visible=doors});lb();paint()};
+    $('bw').onclick=function(){view(false)};$('bp').onclick=function(){view(true)};
+    window._loc={f:f,o:o};
+  }
+})();
+</script>
+</body>
+</html>

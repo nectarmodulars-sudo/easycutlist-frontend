@@ -1,0 +1,1334 @@
+/* rule-engines/wardrobe-gen.js — every wardrobe on ONE engine (Dec 2026).
+   Rule code: "wdg:<id>" — wdg:1dw, wdg:2dw, wdg:3dw, wdg:4dw, wdg:5dw, wdg:6dw,
+   wdg:cp2d (2 door centre partition), wdg:slwb (2 door sliding), wdg:sl3 (3 door sliding).
+
+   Ported from the approved "All Wardrobes — New 3D" mock.
+
+   EVERY piece is a LEVEL: it holds its own height, is clamped between its
+   neighbours and can be sent to any bay, beside a split vertical, or beside a
+   small partition. Pieces: big drawers, small drawer rows, fix / removable
+   shelves, half shelves, lockers, outer drawer sets (fronts in the door line),
+   split verticals, small partitions. Base: skirting or bottom wheel drawers.
+
+   The cut list is the Master Sheet's. The sheet cannot know where a piece is,
+   so this engine writes what each cut needs into HIDDEN inputs (column E "3d"):
+   final bay widths, door heights per bay, shelf widths, drawer widths and
+   packings, … and the whole arrangement into "Layout 3D", so a reopened
+   project comes back exactly as it was. `syncs: true` makes the core write
+   them back after every change, even while the 3D tab is closed. The sheet's
+   formulas do every cut size, so a calibrated catalogue still applies.
+
+   Coordinates while solving: mm, x from the LEFT outer edge, y from the
+   floor, z from the BACK. add() converts to the core's frame (centred, +z to
+   the viewer). */
+(function () {
+  'use strict';
+
+  var VERSION = '2.8.0';
+  var SPLIT_MIN = 200, SIDE_MIN = 150;
+
+  function cl(v, a, b) { return Math.min(b, Math.max(a, v)); }
+  function r1(v) { return Math.round(v * 10) / 10; }
+  function q(from, def, o) { var s = { from: from, def: def }; if (o) for (var k in o) s[k] = o[k]; return s; }
+
+  /* ── the wardrobes: settings of this one engine ─────────────────────
+     ratio = default bay widths, doors = open (k doors per bay) or sliding (n),
+     splits = split verticals a new item starts with, place = where each piece
+     starts ([bay, side, 'hi'|'lo']). */
+  function UP(IH) { return [IH - 950, IH]; }
+  function LOW(IH) { return [0, IH - 950 - 18]; }
+  var CFG = {
+    '1dw': { name: '1 Door Open', ratio: [1], doors: { type: 'open', per: [1] },
+      place: { bd: [[0]], sh: [[0]] } },
+    '2dw': { name: '2 Door Open', ratio: [1], doors: { type: 'open', per: [2] }, splits: [{ bay: 0, f: UP }, { bay: 0, f: LOW }],
+      place: { bd: [[0, 'L', 'lo']], sd: [[0, 'L', 'lo']], sh: [[0]], hs: [[0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'R', 'lo'], [0, 'R', 'lo']] } },
+    '3dw': { name: '3 Door Open', ratio: [2, 1], doors: { type: 'open', per: [2, 1] },
+      place: { bd: [[0], [0], [1]], sh: [[0], [0], [0], [1], [1], [1]] } },
+    '4dw': { name: '4 Door Open', ratio: [1, 1], doors: { type: 'open', per: [2, 2] }, splits: [{ bay: 0, f: UP }, { bay: 0, f: LOW }],
+      place: { bd: [[1]], sd: [[1]], sh: [[1]], hs: [[0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'L', 'lo'], [0, 'R', 'lo']] } },
+    '5dw': { name: '5 Door Open', ratio: [2, 2, 1], doors: { type: 'open', per: [2, 2, 1] }, splits: [{ bay: 0, f: UP }, { bay: 0, f: LOW }],
+      place: { bd: [[1], [2]], sd: [[1]], sh: [[1], [1], [1], [2], [2], [2]], hs: [[0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'L', 'lo'], [0, 'R', 'lo']] } },
+    '6dw': { name: '6 Door Open', ratio: [1, 1, 1], doors: { type: 'open', per: [2, 2, 2] }, splits: [{ bay: 0, f: UP }, { bay: 0, f: LOW }],
+      place: { bd: [[1]], sd: [[1]], sh: [[1], [1], [1], [2], [2], [2], [2]], hs: [[0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'L', 'lo'], [0, 'R', 'lo']] } },
+    'cp2d': { name: '2 Door Centre Partition', ratio: [1], doors: { type: 'open', per: [2] }, splits: [{ bay: 0, f: function () { return [0, 1500]; } }],
+      place: { bd: [[0, 'R'], [0, 'R'], [0, 'L']], sh: [[0]], hs: [[0, 'L'], [0, 'R'], [0, 'L'], [0, 'R']], lk: [[0, 'L']] } },
+    'slwb': { name: '2 Door Sliding', ratio: [1, 1], doors: { type: 'slide', n: 2 }, splits: [{ bay: 0, f: UP }, { bay: 0, f: LOW }],
+      place: { bd: [[0, 'L', 'lo']], sd: [[1]], sh: [[1]], hs: [[0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'L', 'hi'], [0, 'R', 'hi'], [0, 'L', 'lo'], [0, 'R', 'lo']] } },
+    'sl3': { name: '3 Door Sliding', ratio: [1, 1, 1], doors: { type: 'slide', n: 3 }, splits: [{ bay: 1, f: UP }],
+      place: { bd: [[0]], sd: [[2]], sh: [[0], [2], [2]], hs: [[1, 'L'], [1, 'R'], [1, 'L'], [1, 'R']] } }
+  };
+  /* cabinets and lofts (Dec 2026): the same engine. hang = no skirting, the doors run dext below the bottom;
+     cuts = a fix shelf across every bay at half height cuts the doors (hydraulic doors); roll = rolling shutter, no doors,
+     full depth; noBottom / noBack / patte = purifier box; frame = framing loft (doors only, as many as "Door qty"). */
+  function CAB(name, ratio, per, x) { var c = { fam: 'Cabinets & lofts', hang: true, name: name, ratio: ratio, doors: { type: 'open', per: per }, place: { sh: ratio.map(function (_, b) { return [b]; }) } }; if (x) for (var k in x) c[k] = x[k]; return c; }
+  CFG.cab1 = CAB('1 Door Cabinet', [1], [1]); CFG.cab2 = CAB('2 Door Cabinet', [1], [2]); CFG.cab3 = CAB('3 Door Cabinet', [2, 1], [2, 1]);
+  CFG.cab4 = CAB('4 Door Cabinet', [1, 1], [2, 2]); CFG.cab5 = CAB('5 Door Cabinet', [2, 2, 1], [2, 2, 1]); CFG.cab6 = CAB('6 Door Cabinet', [1, 1, 1], [2, 2, 2]);
+  CFG.cabh4 = CAB('4 Half Hyd Doors Cabinet', [1, 1], [1, 1], { cuts: true });
+  CFG.cabh2 = CAB('2 Door Hyd (1 up, 1 down)', [1], [1], { cuts: true });
+  CFG.cabrs = CAB('Rolling Shutter Cabinet', [1], [1], { roll: true, defSh: 3 });
+  CFG.pur = CAB('Purifier Box', [1], [1], { noBottom: true, noBack: true, patte: true });
+  CFG.lf1 = CAB('1 Door Loft', [1], [1]); CFG.lf2 = CAB('2 Door Loft', [1], [2]); CFG.lf3 = CAB('3 Door Loft', [2, 1], [2, 1]); CFG.lf4 = CAB('4 Door Loft', [1, 1], [2, 2]);
+  CFG.flf = CAB('Framing Loft', [1], [5], { frame: true });
+  /* service tables, TV units, side tables (Dec 2026): the top sits over the sides; a row of drawer fronts runs across
+     the top (fs), doors fill the rest down to the skirting less "facia ht extend". drawers = every front is a drawer
+     (TV units, side tables): the columns are the bays. */
+  function FT(fam, name, ratio, per, x) { var c = { fam: fam, fronts: true, name: name, ratio: ratio, doors: { type: 'open', per: per }, place: { sh: ratio.map(function (_, b) { return [b]; }) } }; if (x) for (var k in x) c[k] = x[k]; return c; }
+  var STB = 'Service tables', TVU = 'TV units', SDT = 'Side tables';
+  CFG.st1d = FT(STB, '1 Door Service Table', [1], [1]); CFG.st2d = FT(STB, '2 Doors Service Table', [1], [2]);
+  CFG.st3d = FT(STB, '3 Doors Service Table', [1, 2], [1, 2]); CFG.st4d = FT(STB, '4 Doors Service Table', [1, 1], [2, 2]);
+  CFG.st2dr = FT(STB, '2 Drawers + 2 Doors Service Table', [1], [2], { fs: [{ t: 'drawer', cols: 2 }] });
+  CFG.st3dr = FT(STB, '3 Drawers + 3 Doors Service Table', [1, 2], [1, 2], { fs: [{ t: 'drawer', cols: 3 }] });
+  CFG.tvde = FT(TVU, 'TV Unit – Equal Drawers', [1, 1, 1, 1], [1, 1, 1, 1], { drawers: 'cols' });
+  CFG.tvdm = FT(TVU, 'TV Unit – Small & Big Drawers', [1, 1, 1, 1, 1], [1, 1, 1, 1, 1], { drawers: 'cols', big: true });
+  CFG.sd2 = FT(SDT, '2 Drawer Side Table', [1], [1], { drawers: 'rows', rows: 2 }); CFG.sd3 = FT(SDT, '3 Drawer Side Table', [1], [1], { drawers: 'rows', rows: 3 });
+  /* tall units: one bay, doors in rows (upper door ht, middle door ht, the lower one takes the rest down to the
+     skirting less the extend), 1 or 2 doors across */
+  function TU(name, cols, rows) { return { fam: 'Tall units', tall: rows, name: name, ratio: [1], doors: { type: 'open', per: [cols] }, place: { sh: [[0]] } }; }
+  CFG.tu33 = TU('Tall Unit – 3 Doors Left, 3 Right', 2, 3); CFG.tu31 = TU('Tall Unit – 3 Doors in 1 Line', 1, 3);
+  CFG.tu22 = TU('Tall Unit – 2 Doors Left, 2 Right', 2, 2); CFG.tu11 = TU('Tall Unit – 1 Door Left, 1 Right', 2, 1);
+  CFG.tu1 = TU('Tall Unit – 1 Door', 1, 1);
+  /* Standard Tall Unit: the front is a grid of doors — nc across, nr down. Pairs of door columns make a bay (an odd
+     last column is a 1-door bay). Every row line is a fix shelf in every bay, the doors cut there. Door widths add up
+     to W − 3 per door, heights to H − skirting + 20 − 3 per row line (doors run 20 down over the skirting). An empty
+     width / height shares what is left. Doors can be merged inside a bay: across (hm) and down (vm). */
+  CFG.tus = { fam: 'Tall units', grid: true, name: 'Standard Tall Unit', ratio: [1], doors: { type: 'open', per: [2] }, place: { sh: [[0]] } }; CFG.tu21 = TU('Tall Unit – 2 Doors in 1 Line', 1, 2);
+  /* kitchen base units (the "kbu" items of the 3D test sheet): one bay, full depth, fronts over the whole width
+     from the skirting up to 4 under the top (30 with gola). M drawer = 1 share, L = 2, XL = 3. */
+  function KB(name, k, x) { var c = { fam: 'Kitchen base units', kit: k, name: name, ratio: [1], doors: { type: 'open', per: [1] }, place: { sh: [[0]] } }; if (x) for (var q2 in x) c[q2] = x[q2]; return c; }
+  CFG.ksh = KB('Base Unit – Shutters + Shelf', 'doors'); CFG.kop = KB('Base Open Unit – Shelf', 'open');
+  CFG.ksd = KB('Sink Unit – Drawers', 'drawers', { strips: true, noBack: true }); CFG.kd1s = KB('Base Unit – 1 Drawer + Shutters', 'd1s');
+  CFG.kdr = KB('Base Drawer Unit', 'drawers'); CFG.khob = KB('Hob Unit – Flap + Drawers', 'hob', { strips: true });
+  CFG.kov = KB('Base Oven Unit', 'oven', { strips: true }); CFG.kdw = KB('Dishwasher Panel', 'panel', { noCarc: true });
+  CFG.knp = KB('Narrow Pullout Unit', 'pullout'); CFG.ksb = KB('Standard Base Unit', 'std'); CFG.kwb = KB('Wicker Basket Unit', 'baskets');
+  var MAXBAY = 3;
+
+  /* ── inputs ──────────────────────────────────────────────────────── */
+  var INPUTS = {
+    qty: q(['item_qty', 'qty'], 1),
+    W: q(['w', 'width'], 1800, { min: 300 }),
+    H: q(['h', 'ht', 'height'], 2100, { min: 600 }),
+    D: q(['d', 'depth'], 580, { min: 250 }),
+    P: q(['ply_thickness_lrtb_shelves', 'ply_thickness', 'ply'], 18, { min: 6 }),
+    SK: q(['skirting', 'skirting_ht'], 75, { min: 0 }),
+    base: q(['base'], 'Skirting', { type: 'str' }),
+    wHt: q(['bottom_drawer_ht'], 250, { min: 120 }),
+    push: q(['shelf_push'], 20, { min: 0, max: 150 }),
+    b1: q(['bay_1_width'], 0, { min: 0 }),
+    b2: q(['bay_2_width'], 0, { min: 0 }),
+    nFx: q(['fix_shelf_qty', 'shelf_qty', 'fix_shelf'], 0, { round: true, min: 0, max: 16 }),
+    dext: q(['door_ht_extend', 'facia_ht_extend'], 0, { min: 0 }),
+    TX: q(['extend_top_by', 'top_extend'], 0, { min: 0 }),
+    dH: q(['drawer_ht'], 150, { min: 80 }),
+    nDw: q(['drawers_qty'], 0, { round: true, min: 0, max: 12 }),
+    bigQ: q(['big_drawers_qty'], 0, { round: true, min: 0, max: 6 }),
+    bigW: q(['big_drawers_w'], 600, { min: 150 }),
+    uH: q(['upper_door_ht', 'upper_door'], 600, { min: 150 }),
+    gola: q(['gola'], 'No', { type: 'str' }), backT: q(['back'], 'Zari', { type: 'str' }), dType: q(['drawer_type'], 'Tandem', { type: 'str' }),
+    nD: q(['doors'], 2, { round: true, min: 1, max: 4 }), mD: q(['m_drawers'], 0, { round: true, min: 0, max: 6 }), lD: q(['l_drawers'], 0, { round: true, min: 0, max: 4 }),
+    xD: q(['xl_drawers'], 0, { round: true, min: 0, max: 3 }), flapH: q(['flap_ht'], 120, { min: 60 }), ovH: q(['oven_ht'], 595, { min: 300 }),
+    dBelow: q(['drawer_below'], 'No', { type: 'str' }), nBk: q(['baskets'], 0, { round: true, min: 0, max: 6 }), nWd: q(['drawers'], 0, { round: true, min: 0, max: 6 }),
+    strip: q(['strip_w', 'front_strip'], 70, { min: 30 }),
+    ut: q(['unit_type'], 'Doors', { type: 'str' }), topT: q(['top_type'], 'Full', { type: 'str' }), backReq: q(['back_required'], 'Yes', { type: 'str' }),
+    mH: q(['middle_door_ht'], 700, { min: 150 }),
+    nDq: q(['door_qty'], 0, { round: true, min: 0, max: 12 }),
+    nRm: q(['removable_shelf_qty', 'removable_shelf'], 0, { round: true, min: 0, max: 16 }),
+    nHs: q(['half_shelf_qty'], 0, { round: true, min: 0, max: 12 }),
+    nSp: q(['split_vertical_qty'], 0, { round: true, min: 0, max: 4 }),
+    nBd: q(['big_drawer_qty'], 0, { round: true, min: 0, max: 10 }),
+    bdH: q(['big_drawer_ht'], 200, { min: 100 }),
+    sRows: q(['small_drawer_row_qty'], 0, { round: true, min: 0, max: 8 }),
+    sHt: q(['small_drawer_ht'], 150, { min: 100 }),
+    nXb: q(['outer_drawer_set_qty'], 0, { round: true, min: 0, max: 4 }),
+    xN: q(['drawers_per_set'], 1, { round: true, min: 1, max: 6 }),
+    xH: q(['outer_drawer_ht'], 200, { min: 100 }),
+    nLk: q(['locker_qty'], 0, { round: true, min: 0, max: 3 }),
+    lkH: q(['locker_door_ht'], 400, { min: 150 }),
+    layout: q(['layout_3d'], '', { type: 'str' })
+  };
+  var COUNTS = ['nFx', 'nRm', 'nHs', 'nSp', 'nBd', 'sRows', 'nXb', 'nLk', 'b1', 'b2'];
+  INPUTS.nFx.raw = INPUTS.nRm.raw = INPUTS.nHs.raw = INPUTS.nSp.raw = INPUTS.nBd.raw = INPUTS.sRows.raw = INPUTS.nXb.raw = INPUTS.nLk.raw = true;
+
+  /* Hidden inputs the 3D writes for the sheet. raw = a count (no unit conversion).
+     The same names (as labels) are in the Master Sheet, column E = "3d". */
+  var HID = [], LIM = { fx: 10, rm: 6, hs: 6, sv: 4, mp: 8, bd: 6, sr: 4, lk: 3, xs: 4 };
+  function hid(name, label, raw) { INPUTS[name] = q([label], 0, { raw: !!raw }); HID.push(name); }
+  function key(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
+  var LBL = {};       // engine name → sheet label (the generator writes the same list)
+  function H2(name, label, raw) { LBL[name] = label; hid(name, key(label), raw); }
+  (function () {
+    var b, j;
+    for (b = 1; b <= MAXBAY; b++) {
+      H2('bw' + b, 'Bay ' + b + ' final width');
+      H2('bs' + b, 'Bay ' + b + ' door span');
+      H2('bk' + b, 'Bay ' + b + ' door qty', true);
+      for (j = 1; j <= 3; j++) H2('bd' + b + '_' + j, 'Bay ' + b + ' door ' + j + ' ht');
+      H2('wc' + b, 'Bay ' + b + ' wheel drawer fronts', true);
+      H2('wf' + b, 'Bay ' + b + ' wheel front width');
+      H2('wb' + b, 'Bay ' + b + ' wheel box width');
+    }
+    for (j = 1; j <= LIM.fx; j++) { H2('fxW' + j, 'Fix shelf ' + j + ' width'); H2('fxQ' + j, 'Fix shelf ' + j + ' qty', true); }
+    for (j = 1; j <= LIM.rm; j++) { H2('rmW' + j, 'Removable shelf ' + j + ' width'); H2('rmQ' + j, 'Removable shelf ' + j + ' qty', true); }
+    for (j = 1; j <= LIM.hs; j++) { H2('hsW' + j, 'Half shelf ' + j + ' width'); H2('hsQ' + j, 'Half shelf ' + j + ' qty', true); }
+    for (j = 1; j <= LIM.sv; j++) H2('svH' + j, 'Split vertical ' + j + ' ht');
+    for (j = 1; j <= LIM.mp; j++) H2('mpH' + j, 'Small partition ' + j + ' ht');
+    for (j = 1; j <= LIM.lk; j++) H2('lkW' + j, 'Locker ' + j + ' width');
+    ['bd', 'sr'].forEach(function (t) {
+      var nm = t === 'bd' ? 'Big drawer ' : 'Small drawer row ';
+      for (j = 1; j <= LIM[t]; j++) {
+        H2(t + 'W' + j, nm + j + ' width'); H2(t + 'H' + j, nm + j + ' ht');
+        H2(t + 'L' + j, nm + j + ' left packing', true); H2(t + 'R' + j, nm + j + ' right packing', true);
+        H2(t + 'Q' + j, nm + j + ' qty', true);
+      }
+    });
+    for (j = 1; j <= LIM.xs; j++) {
+      H2('xsW' + j, 'Outer set ' + j + ' width'); H2('xsF' + j, 'Outer set ' + j + ' front width');
+      H2('xsH' + j, 'Outer set ' + j + ' front ht'); H2('xsC' + j, 'Outer set ' + j + ' fronts per drawer', true);
+      H2('xsN' + j, 'Outer set ' + j + ' drawers', true); H2('xsB' + j, 'Outer set ' + j + ' shelves', true);
+      H2('xsS' + j, 'Outer set ' + j + ' drawer space');
+      H2('xsQ' + j, 'Outer set ' + j + ' qty', true);
+    }
+  })();
+
+  /* ── state ───────────────────────────────────────────────────────── */
+  function fresh() {
+    return { y: {}, col: {}, side: {}, pin: {}, h: {}, zsig: {}, noDs: {}, fx: {}, xn: {}, xh: {}, xm: {}, mz: {}, pk: {},
+      ratio: null, per: null, mp: [], sp: null, wc: null, shN: null, cnt: {}, loaded: false };
+  }
+  var KEEP = ['grid', 'y', 'col', 'side', 'pin', 'h', 'noDs', 'fx', 'xn', 'xh', 'xm', 'mz', 'pk', 'ratio', 'per', 'mp', 'sp', 'wc', 'shN', 'cut'];
+  function save(S) {
+    var o = { v: 2 };
+    KEEP.forEach(function (k) {
+      var v = S[k];
+      if (k === 'y') { var y = {}; Object.keys(v).forEach(function (n) { y[n] = r1(v[n]); }); v = y; }
+      if (k === 'sp' && v) v = v.map(function (s) { return [s.bay, r1(s.vb), r1(s.vt), s.lw == null ? null : r1(s.lw)]; });
+      if (k === 'mp') v = v.map(function (m) { return { on: m.on, zk: m.zk, off: m.off, id: m.id }; });
+      o[k] = v;
+    });
+    return JSON.stringify(o);
+  }
+  function load(S, txt) {
+    try {
+      var o = JSON.parse(txt);
+      if (!o || o.v !== 2) return false;
+      KEEP.forEach(function (k) { if (o[k] !== undefined) S[k] = o[k]; });
+      if (S.sp) S.sp = S.sp.map(function (a) { return { bay: a[0], vb: a[1], vt: a[2], lw: a[3] }; });
+      ['y', 'col', 'side', 'pin', 'h', 'noDs', 'fx', 'xn', 'xh', 'xm', 'mz', 'pk'].forEach(function (k) { if (!S[k]) S[k] = {}; });
+      if (!S.mp) S.mp = [];
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /* ── module-level "current item" (one solve at a time) ──────────────── */
+  var S = null, I = null, C = null, R = null;
+  function gridDef() { return { nc: 2, nr: 3, w: [], h: [], vm: {}, hm: {} }; }
+  function share(n, fixed, total) {
+    var f = [], used = 0, free = 0, i;
+    for (i = 0; i < n; i++) { f.push(fixed[i]); if (fixed[i] > 0) used += fixed[i]; else free++; }
+    var each = free ? (total - used) / free : 0;
+    return { vals: f.map(function (v) { return v > 0 ? v : each; }), each: each, free: free, used: used };
+  }
+  function gridCalc() {
+    var G = S.grid || (S.grid = gridDef()), W = I.W, H = I.H, SK = I.SK || 0, nc = G.nc, nr = G.nr, warns = [];
+    var TW = W - 3 * nc, TH = H - SK + 20 - 3 * (nr - 1), sw = share(nc, G.w, TW), sh = share(nr, G.h, TH);
+    if (sw.used > TW + 0.5 || (sw.free && sw.each < 150)) warns.push('Door widths: the typed widths leave ' + Math.round(TW - sw.used) + ' mm for ' + sw.free + ' door(s).');
+    if (!sw.free && Math.abs(sw.used - TW) > 0.5) warns.push('Door widths add up to ' + Math.round(sw.used) + ' — they should add up to ' + Math.round(TW) + ' (W − 3 per door). Leave one box empty to take the rest.');
+    if (sh.used > TH + 0.5 || (sh.free && sh.each < 150)) warns.push('Door heights: the typed heights leave ' + Math.round(TH - sh.used) + ' mm for ' + sh.free + ' row(s).');
+    if (!sh.free && Math.abs(sh.used - TH) > 0.5) warns.push('Door heights add up to ' + Math.round(sh.used) + ' — they should add up to ' + Math.round(TH) + '. Leave one box empty to take the rest.');
+    var bays = [], bayOf = [], c, r;
+    for (c = 0; c < nc; c += 2) { var bb = c + 1 < nc ? [c, c + 1] : [c]; bb.forEach(function (x) { bayOf[x] = bays.length; }); bays.push(bb); }
+    var ws = sw.vals, hs = sh.vals, xs = [], ys = [], x = 1.5, y = H;
+    ws.forEach(function (w) { xs.push(x); x += w + 3; }); hs.forEach(function (h) { ys.push(y - h); y -= h + 3; });
+    var par = []; for (var i = 0; i < nc * nr; i++) par.push(i);
+    function fd(i) { return par[i] === i ? i : (par[i] = fd(par[i])); }
+    function id(r, c) { return r * nc + c; }
+    Object.keys(G.hm).forEach(function (k) { if (!G.hm[k]) return; var a = k.split(':').map(Number); if (a[0] < nr && a[1] + 1 < nc && bayOf[a[1]] === bayOf[a[1] + 1]) par[fd(id(a[0], a[1]))] = fd(id(a[0], a[1] + 1)); });
+    Object.keys(G.vm).forEach(function (k) { if (!G.vm[k]) return; var a = k.split(':').map(Number); if (a[0] < nc && a[1] + 1 < nr) par[fd(id(a[1], a[0]))] = fd(id(a[1] + 1, a[0])); });
+    var groups = {}; for (r = 0; r < nr; r++) for (c = 0; c < nc; c++) { var g = fd(id(r, c)); (groups[g] = groups[g] || []).push([r, c]); }
+    var regions = [], bad = false;
+    Object.keys(groups).forEach(function (k) {
+      var cs = groups[k], r0 = 99, r1x = -1, c0 = 99, c1 = -1;
+      cs.forEach(function (v) { r0 = Math.min(r0, v[0]); r1x = Math.max(r1x, v[0]); c0 = Math.min(c0, v[1]); c1 = Math.max(c1, v[1]); });
+      if ((r1x - r0 + 1) * (c1 - c0 + 1) !== cs.length) bad = true;
+      var w = 0, h = 0; for (c = c0; c <= c1; c++) w += ws[c]; w += 3 * (c1 - c0); for (r = r0; r <= r1x; r++) h += hs[r]; h += 3 * (r1x - r0);
+      regions.push({ r0: r0, r1: r1x, c0: c0, c1: c1, x: xs[c0], w: w, y: ys[r1x], h: h, b: bayOf[c0] });
+    });
+    regions.sort(function (a, b) { return a.r0 - b.r0 || a.c0 - b.c0; });
+    if (bad) warns.push('A merged door must be a rectangle — undo the last merge.');
+    return { nc: nc, nr: nr, w: G.w, h: G.h, vm: G.vm, hm: G.hm, ws: ws, hs: hs, xs: xs, ys: ys, TW: TW, TH: TH, bays: bays, bayOf: bayOf, regions: regions, warns: warns, W: W, H: H, SK: SK };
+  }
+  function stdKind() { var u = String(I.ut || 'Doors').toLowerCase(); return /^2/.test(u) ? 't2' : /^3/.test(u) ? 't3' : /bottle|pullout|bpo/.test(u) ? 'bpo' : /carcass|none|only/.test(u) ? 'none' : 'doors'; }
+  function RAT() {
+    if (C.grid) { var g0 = gridCalc(); return g0.bays.map(function (bb) { return bb.reduce(function (a, c) { return a + g0.ws[c] + 3; }, 0); }); }
+    if (S.ratio) return S.ratio;
+    if (C.kit === 'std' && stdKind() === 'doors') { var nd2 = Math.max(1, I.nD || 2), r2 = []; for (var i2 = 0; i2 < nd2; i2 += 2) r2.push(Math.min(2, nd2 - i2)); return r2; }
+    if (C.drawers === 'cols') {                 // TV units: one bay per drawer column; big drawers first, the small ones share the rest
+      var nd = Math.max(1, I.nDw || C.ratio.length), bq = C.big ? Math.min(I.bigQ || 0, nd - 1) : 0, bw = I.bigW || 600, sw = bq ? (I.W - bq * bw) / (nd - bq) : I.W / nd, r = [];
+      for (var i = 0; i < nd; i++) r.push(i < bq ? bw : sw);
+      return r;
+    }
+    return C.ratio;
+  }
+  function PER() { if (C.grid) return gridCalc().bays.map(function (bb) { return bb.length; }); if (!S.per && C.kit === 'std') return stdKind() === 'doors' ? RAT().slice() : [1]; return S.per || (C.frame ? [Math.max(1, I.nDq || C.doors.per[0])] : C.drawers === 'cols' ? RAT().map(function () { return 1; }) : (C.doors.per || null)); }
+  function isDrw(e) { return e.kind === 'drawer' || e.kind === 'sdrawer'; }
+  function pkOf(k) { var o = S.pk[k]; return { l: o && o.l != null ? o.l : 2, r: o && o.r != null ? o.r : 2 }; }
+  function pick(arr, i) { return arr && arr.length ? arr[Math.min(i, arr.length - 1)] : [0]; }
+  function cnt(k) { return S.cnt[k] != null ? S.cnt[k] : I[k]; }    // a count the 3D changed and has not had back yet
+
+  /* ── levels (wardrobe-common.js rules) ───────────────────────────── */
+  function layout(lv, floor, ceil, sig) {
+    var known = lv.filter(function (e) { return S.y[e.key] != null; });
+    lv.forEach(function (e) {
+      if (S.y[e.key] == null && e.kind === 'dshelf') {
+        var top = floor;
+        lv.forEach(function (d) { if (isDrw(d)) { var y = S.y[d.key] != null ? S.y[d.key] : d.def; top = Math.max(top, y + d.h / 2); } });
+        e.def = top + e.h / 2;
+      }
+    });
+    var fr = lv.filter(function (e) { return S.y[e.key] == null && !isDrw(e) && e.kind !== 'dshelf'; });
+    if (known.length && fr.length) {
+      var occ = known.map(function (e) { return { y: S.y[e.key], h: e.h }; }).sort(function (a, b) { return a.y - b.y; });
+      fr.forEach(function (e) {
+        var best = null;
+        for (var k = 0; k <= occ.length; k++) {
+          var lo = k ? occ[k - 1].y + occ[k - 1].h / 2 : floor, hi = k < occ.length ? occ[k].y - occ[k].h / 2 : ceil;
+          if (hi - lo >= e.h && (!best || hi - lo > best.hi - best.lo)) best = { lo: lo, hi: hi, k: k };
+        }
+        if (!best) return;
+        e.def = (best.lo + best.hi) / 2; occ.splice(best.k, 0, { y: e.def, h: e.h });
+      });
+    }
+    lv.forEach(function (e) { e.y = S.y[e.key] != null ? S.y[e.key] : e.def; });
+    lv.sort(function (a, b) { return a.y - b.y; });
+    lv.forEach(function (e, k) { var min = k ? lv[k - 1].y + lv[k - 1].h / 2 + e.h / 2 : floor + e.h / 2; if (e.y < min) e.y = min; });
+    for (var k2 = lv.length - 1; k2 >= 0; k2--) {
+      var e2 = lv[k2], max = k2 === lv.length - 1 ? ceil - e2.h / 2 : lv[k2 + 1].y - lv[k2 + 1].h / 2 - e2.h / 2;
+      if (e2.y > max) e2.y = max;
+    }
+    var need = 0; lv.forEach(function (e) { need += e.h; }); lv.over = Math.max(0, need - (ceil - floor));
+    var ids = lv.map(function (e) { return e.key; }).sort().join(','), sg = Math.round(floor) + '/' + Math.round(ceil);
+    if (S.zsig[sig + ids] !== sg) { S.zsig[sig + ids] = sg; spread(lv, floor, ceil); }
+    lv.forEach(function (e, k) {
+      e.y = cl(e.y, floor + e.h / 2, ceil - e.h / 2); S.y[e.key] = e.y;
+      e.lo = k ? lv[k - 1].y + lv[k - 1].h / 2 + e.h / 2 : floor + e.h / 2;
+      e.hi = k === lv.length - 1 ? ceil - e.h / 2 : lv[k + 1].y - lv[k + 1].h / 2 - e.h / 2;
+      e.lo = cl(e.lo, floor + e.h / 2, ceil - e.h / 2); e.hi = cl(e.hi, floor + e.h / 2, ceil - e.h / 2);
+      if (e.hi < e.lo) e.hi = e.lo;
+    });
+    return lv;
+  }
+  function spread(lv, floor, ceil) {
+    function free(e) { return e && e.kind === 'shelf' && !S.pin[e.key]; }
+    var i = 0;
+    while (i < lv.length) {
+      if (!free(lv[i])) { i++; continue; }
+      var j = i; while (j + 1 < lv.length && free(lv[j + 1])) j++;
+      var run = lv.slice(i, j + 1), tot = 0; run.forEach(function (e) { tot += e.h; });
+      var lo = i === 0 ? floor : lv[i - 1].y + lv[i - 1].h / 2, hi = j === lv.length - 1 ? ceil : lv[j + 1].y - lv[j + 1].h / 2;
+      var slack = hi - lo - tot;
+      if (slack > 60) { var step = slack / (run.length + 1), y = lo; run.forEach(function (e) { y += step; e.y = y + e.h / 2; y += e.h; }); }
+      i = j + 1;
+    }
+  }
+
+  /* ── solve ───────────────────────────────────────────────────────── */
+  function begin(p, st) {
+    S = st; C = CFG[String(p._variant || '').toLowerCase()] || CFG['3dw'];
+    I = {}; for (var k in p) I[k] = p[k];
+    I.wheel = !C.hang && /wheel/i.test(String(p.base || ''));
+    if (I.wheel || C.hang) I.SK = 0;
+    if (!(C.hang || C.fronts || C.tall) || C.cuts || C.roll || C.noBottom) I.dext = 0;
+    if ((C.fronts || C.tall) && !(+I.dext > 0) && C.drawers !== 'rows') I.dext = 10;      // fronts run 10 down over the skirting unless the item says otherwise
+    if (C.drawers === 'rows') { I.SK = 0; I.dext = 0; }
+    I.shN = 0;
+  }
+
+  function solve(p, st) {
+    begin(p, st);
+    var warns = [], n = RAT().length, slide = C.doors.type === 'slide';
+    if (!S.loaded) {
+      S.loaded = true;
+      if (!(I.layout && load(S, I.layout))) { /* a new item */ }
+    }
+    if (!S.wc || S.wc.length !== n) S.wc = RAT().map(function (_, b) { return slide ? 1 : Math.min(2, (PER() || [1])[b] || 1); });
+    if (S.shN == null) {                     // first time: the fix and removable counts become shelves
+      S.shN = cnt('nFx') + cnt('nRm');
+      if (!S.shN && C.defSh) S.shN = C.defSh;
+      for (var f = 0; f < S.shN; f++) S.fx['sh:' + f] = f < Math.max(cnt('nFx'), C.defSh || 0) ? 1 : 0;
+      if (C.cuts) {                          // hydraulic doors: a fix shelf in every bay at half height cuts the doors
+        var n0 = RAT().length; S.cut = S.cut || {};
+        for (var cb = 0; cb < n0; cb++) { var ck = 'sh:' + (S.shN + cb); S.fx[ck] = 1; S.col[ck] = cb; S.side[ck] = null; S.y[ck] = I.H / 2 - I.P - (I.SK || 0); S.pin[ck] = 1; S.cut[ck] = 1; }
+        S.shN += n0;
+      }
+    }
+    var W = I.W, wmax = slide ? 2400 : 99999;
+    if (W > wmax) { warns.push('Width is more than ' + wmax + ' — sliding wardrobes work up to ' + wmax + ' for now. Using ' + wmax + '.'); W = wmax; }
+    var H = I.H, D = I.D, P = I.P, SK = I.SK, SD = slide ? D - 130 : D - 50, push = I.push, BZ = 18, FZ = slide ? D - 100 : D - 20;
+    var WH = I.wheel ? { ht: I.wHt } : null;
+    var y0 = WH ? WH.ht + P : SK + P, IH = H - P - y0, inner = W - (n + 1) * P;
+    // bay widths
+    var rat = RAT(), tot = rat.reduce(function (a, b) { return a + b; }, 0);
+    var B = rat.map(function (r) { return inner * r / tot; });
+    var bIn = [cnt('b1'), cnt('b2')].slice(0, n - 1);
+    if (bIn.some(function (v) { return v > 0; })) {
+      var fixed = bIn.map(function (v, i) { return v > 0 ? v : B[i]; });
+      var rest = inner - fixed.reduce(function (a, b) { return a + b; }, 0);
+      if (rest >= 300 && fixed.every(function (v) { return v >= 300; })) B = fixed.concat([rest]);
+      else warns.push('Bay widths do not fit — each bay needs at least 300. Using the default split.');
+    }
+    function bayX(b) { var x = P; for (var i = 0; i < b; i++) x += B[i] + P; return x; }
+
+    // split verticals
+    var nSp = cnt('nSp');
+    if (S.wantSp && nSp < 1) nSp = 1;
+    if (!S.sp) S.sp = (C.splits || []).slice(0, Math.max(nSp, 0)).map(function (s) { var r = s.f(IH); return { bay: s.bay, vb: r[0], vt: r[1], lw: null }; });
+    while (S.sp.length < nSp) {
+      var used = S.sp.map(function (s) { return s.bay; }), bay = 0;
+      for (var bb = 0; bb < n; bb++) if (used.indexOf(bb) < 0) { bay = bb; break; }
+      S.sp.push({ bay: bay, vb: Math.max(0, IH - 950), vt: IH, lw: null });
+    }
+    S.sp.length = Math.min(S.sp.length, nSp);
+    S.sp.forEach(function (s) {
+      if (s.bay >= n) s.bay = n - 1;
+      var free = B[s.bay] - P;
+      s.lwNow = s.lw == null ? r1(free / 2) : r1(cl(s.lw, SIDE_MIN, free - SIDE_MIN));
+      s.vt = cl(s.vt, SPLIT_MIN, IH); if (s.vt > IH - P - 10) s.vt = IH;
+      s.vb = cl(s.vb, 0, s.vt - SPLIT_MIN); if (s.vb < P + 30) s.vb = 0;
+      s.bad = false;
+    });
+    var sps = S.sp.slice().sort(function (a, c) { return a.vb - c.vb; }), i, j;
+    for (i = 0; i < sps.length; i++) for (j = 0; j < i; j++)
+      if (sps[i].bay === sps[j].bay && !sps[j].bad && sps[i].vb < sps[j].vt + P) {
+        sps[i].bad = true; warns.push('Two split verticals overlap in bay ' + (sps[i].bay + 1) + ' — one is hidden.');
+      }
+    function splitX(s) { return bayX(s.bay) + s.lwNow; }
+    // the bottom fix shelf of a split that sits on another split's top fix shelf is that same board
+    sps.forEach(function (s) { s.shareBot = s.vb > 0 && sps.some(function (o) { return o !== s && !o.bad && o.bay === s.bay && Math.abs(o.vt + P - s.vb) < 1; }); });
+    var segs = [];
+    for (var sb = 0; sb < n; sb++) {
+      var out = [], cur = 0;
+      sps.filter(function (s) { return s.bay === sb && !s.bad; }).forEach(function (s) {
+        var bl = s.vb > 0 ? s.vb - P : 0;
+        if (bl - cur > 1) out.push({ t: 'F', lo: cur, hi: bl });
+        out.push({ t: 'S', lo: s.vb, hi: s.vt, sp: s });
+        cur = s.vt < IH ? s.vt + P : IH;
+      });
+      if (IH - cur > 1) out.push({ t: 'F', lo: cur, hi: IH });
+      out.forEach(function (s, k) { s.i = k; });
+      segs.push(out);
+    }
+
+    // pieces
+    var pcs = [], pl = C.place || {}, pp, kk;
+    for (i = 0; i < cnt('nBd'); i++) { kk = 'bd:' + i; pp = pick(pl.bd, i); pcs.push({ key: kk, kind: 'drawer', h: S.h[kk] || I.bdH, name: 'Big drawer ' + (i + 1), defBay: pp[0], defSide: pp[1] || null, pref: pp[2] }); }
+    for (i = 0; i < cnt('sRows'); i++) { kk = 'sd:' + i; pp = pick(pl.sd, i); pcs.push({ key: kk, kind: 'sdrawer', h: S.h[kk] || I.sHt, name: 'Small drawers row ' + (i + 1), defBay: pp[0], defSide: pp[1] || null, pref: pp[2] }); }
+    for (i = 0; i < cnt('nLk'); i++) { kk = 'lk:' + i; pp = pick(pl.lk, i); pcs.push({ key: kk, kind: 'locker', h: I.lkH + 2 * P, name: 'Locker ' + (i + 1), defBay: pp[0], defSide: pp[1] || null, pref: pp[2] }); }
+    if (!slide) for (i = 0; i < cnt('nXb'); i++) {
+      kk = 'xb:' + i; pp = pick(pl.xb, i);
+      var xn = S.xn[kk] || I.xN, xh = S.xh[kk] || I.xH;
+      pcs.push({ key: kk, kind: 'xblock', h: xn * xh + 2 * P, xn: xn, xh: xh, name: 'Outer drawers (' + xn + ' × ' + xh + ')', defBay: pp[0], defSide: null, pref: pp[2] || 'lo' });
+    }
+    var shN2 = C.kit === 'std' && /t2|t3|bpo/.test(stdKind()) ? 0 : S.shN;       // a drawer / pullout base unit has no shelves
+    for (i = 0; i < shN2; i++) { pp = pick(pl.sh, i); pcs.push({ key: 'sh:' + i, kind: 'shelf', h: P, name: 'Shelf ' + (i + 1), defBay: pp[0], defSide: null, pref: pp[2] }); }
+    var spB = sps.filter(function (s) { return !s.bad; })[0];
+    for (i = 0; i < cnt('nHs'); i++) {
+      pp = pl.hs && pl.hs[i] ? pl.hs[i] : [spB ? spB.bay : 0, i % 2 ? 'R' : 'L'];
+      pcs.push({ key: 'hs:' + i, kind: 'shelf', h: P, name: 'Half shelf ' + (i + 1), defBay: pp[0], defSide: pp[1] || null, pref: pp[2] });
+    }
+    function dist(s, y) { return y < s.lo ? s.lo - y : y > s.hi ? y - s.hi : 0; }
+    S.mp.forEach(function (m) { if (!m.id) m.id = 'p' + Math.random().toString(36).slice(2, 8); });
+    pcs.forEach(function (e) {
+      var mz = S.mz[e.key];
+      if (mz && e.kind !== 'xblock' && S.mp.some(function (m) { return m.id === mz.id; })) { e.held = mz; return; }
+      if (mz) delete S.mz[e.key];
+    });
+    pcs.forEach(function (e) {
+      if (e.held) return;
+      var b = S.col[e.key] != null ? S.col[e.key] : e.defBay; if (b >= n) b = n - 1;
+      if (e.key.indexOf('hs:') === 0 && !segs[b].some(function (s) { return s.t === 'S'; })) {
+        var nb = -1; segs.forEach(function (sg, k) { if (nb < 0 && sg.some(function (s) { return s.t === 'S'; })) nb = k; });
+        if (nb < 0) { e.skip = true; return; } b = nb;
+      }
+      var side = e.kind === 'xblock' ? null : (S.side[e.key] !== undefined ? S.side[e.key] : e.defSide);
+      var cand = segs[b].filter(function (s) { return side ? s.t === 'S' : s.t === 'F'; });
+      if (!cand.length) { side = side ? null : 'L'; cand = segs[b].filter(function (s) { return side ? s.t === 'S' : s.t === 'F'; }); }
+      var y = S.y[e.key], seg = cand[0];
+      if (y != null) seg = cand.reduce(function (a, s) { return dist(s, y) < dist(a, y) ? s : a; }, cand[0]);
+      else if (e.pref === 'hi') seg = cand[cand.length - 1];
+      else if (e.pref === 'lo' || isDrw(e) || e.kind === 'locker') seg = cand[0];
+      else seg = cand.reduce(function (a, s) { return (s.hi - s.lo) > (a.hi - a.lo) ? s : a; }, cand[0]);
+      if (S.col[e.key] == null) S.col[e.key] = b;
+      if (S.side[e.key] === undefined && e.kind !== 'xblock') S.side[e.key] = side;
+      e.col = b; e.side = side; e.seg = seg; e.zk = b + ':' + seg.i + ':' + (side || 'F');
+    });
+    if (pcs.some(function (e) { return e.skip; })) warns.push('Half shelves go beside a split vertical — add a split vertical to see them.');
+    pcs = pcs.filter(function (e) { return !e.skip; });
+    var dz = {};
+    pcs.forEach(function (e) { if (isDrw(e) && !e.held) dz[e.zk] = e; });
+    Object.keys(dz).forEach(function (zk) {
+      if (S.noDs['ds:' + zk]) return;
+      var d = dz[zk]; pcs.push({ key: 'ds:' + zk, kind: 'dshelf', h: P, name: 'Shelf over drawers', col: d.col, side: d.side, seg: d.seg, zk: zk });
+    });
+    var live = {}; pcs.forEach(function (e) { live[e.key] = 1; });
+    Object.keys(S.y).forEach(function (k) { if (!live[k] && k.indexOf('ds:') !== 0) { delete S.y[k]; delete S.pin[k]; } });
+    var order = { xblock: -1, drawer: 0, sdrawer: 1, dshelf: 2, locker: 3, shelf: 4 }, Z = {}, L = {};
+    segs.forEach(function (sg, b) {
+      sg.forEach(function (seg) {
+        (seg.t === 'S' ? ['L', 'R'] : [null]).forEach(function (side) {
+          var zk = b + ':' + seg.i + ':' + (side || 'F'); Z[zk] = { zk: zk, b: b, side: side, seg: seg, lv: [] };
+        });
+      });
+    });
+    pcs.forEach(function (e) { if (!e.held) Z[e.zk].lv.push(e); });
+    var zones = Object.keys(Z).map(function (k) { return Z[k]; }).sort(function (a, c) { return a.b - c.b || a.seg.i - c.seg.i; });
+    function sortLv(lv) { return lv.sort(function (a, c) { return order[a.kind] - order[c.kind] || a.key.localeCompare(c.key, undefined, { numeric: true }); }); }
+    zones.forEach(function (z) {
+      var lv = sortLv(z.lv), acc = z.seg.lo;
+      lv.forEach(function (e) { e.def = acc + e.h / 2; acc += e.h; });
+      layout(lv, z.seg.lo, z.seg.hi, z.zk + ':');
+      var sp = z.seg.sp;
+      z.w = z.side === 'L' ? sp.lwNow : z.side === 'R' ? B[z.b] - P - sp.lwNow : B[z.b];
+      z.x = z.side === 'R' ? splitX(sp) + P : bayX(z.b);
+      var where = 'Bay ' + (z.b + 1) + (z.side ? (z.side === 'L' ? ' (left of split)' : ' (right of split)') : '');
+      if (lv.over > 0) warns.push(where + ': pieces are ' + r1(lv.over) + ' mm taller than the space.');
+      if (z.w < 250 && lv.some(isDrw)) warns.push(where + ': only ' + r1(z.w) + ' wide — too narrow for drawers.');
+      var first = true;
+      lv.forEach(function (e) {
+        e.z = z; L[e.key] = e;
+        if (e.kind === 'shelf') {
+          var nn = +e.key.split(':')[1] + 1;
+          if (z.side) { e.fix = true; e.name = 'Half shelf ' + nn; }
+          else { e.fix = S.fx[e.key] != null ? !!S.fx[e.key] : first; S.fx[e.key] = e.fix ? 1 : 0; first = false; e.name = 'Shelf ' + nn; }
+        }
+      });
+    });
+
+    /* small partitions: a board between two pieces. The space each side of it is a section of its own. */
+    var MP = [], MZ = [];
+    S.mp = S.mp.filter(function (m) { return m.on ? !!L[m.on] : !!Z[m.zk]; });
+    S.mp.forEach(function (m, mi) {
+      var e = m.on ? L[m.on] : null, z = e ? e.z : Z[m.zk]; if (!z) return;
+      var lo = e ? e.y + e.h / 2 : z.seg.lo;
+      var ab = z.lv.filter(function (x) { return x.y - x.h / 2 >= lo - 0.5 && x !== e; }).sort(function (a, c) { return a.y - c.y; })[0];
+      var hi = ab ? ab.y - ab.h / 2 : z.seg.hi;
+      var mid = (z.w - P) / 2, off = m.off == null ? mid : cl(m.off, 50, z.w - P - 50);
+      m.offNow = r1(off);
+      var x = z.x + off;
+      if (hi - lo < 60) { warns.push('A small partition has no room — the shelves around it are too close.'); return; }
+      MP.push({ i: mi, z: z, lo: lo, hi: hi, x: x, off: off, key: 'mp:' + mi, centre: m.off == null });
+      [['L', z.x, off], ['R', x + P, z.w - off - P]].forEach(function (a) {
+        var zk = 'm' + m.id + a[0], sz = { zk: zk, b: z.b, side: a[0], mp: m.id, seg: { lo: lo, hi: hi, i: -1 }, x: a[1], w: a[2], lv: [] };
+        Z[zk] = sz; MZ.push(sz);
+      });
+    });
+    pcs.forEach(function (e) {
+      if (!e.held) return;
+      var sz = Z['m' + e.held.id + e.held.s];
+      if (!sz) { delete S.mz[e.key]; delete S.side[e.key]; warns.push(e.name + ' was beside a small partition that has no room — it goes back to its bay.'); return; }
+      e.col = sz.b; e.side = sz.side; e.zk = sz.zk; sz.lv.push(e);
+    });
+    MZ.forEach(function (sz) {
+      if (sz.lv.some(isDrw) && !S.noDs['ds:' + sz.zk]) sz.lv.push({ key: 'ds:' + sz.zk, kind: 'dshelf', h: P, name: 'Shelf over drawers', col: sz.b, side: sz.side, zk: sz.zk });
+      var lv = sortLv(sz.lv), acc = sz.seg.lo;
+      lv.forEach(function (e) { e.def = acc + e.h / 2; acc += e.h; });
+      layout(lv, sz.seg.lo, sz.seg.hi, sz.zk + ':');
+      var where = 'Bay ' + (sz.b + 1) + ' (' + (sz.side === 'L' ? 'left' : 'right') + ' of small partition)';
+      if (lv.over > 0) warns.push(where + ': pieces are ' + r1(lv.over) + ' mm taller than the space.');
+      if (sz.w < 250 && lv.some(isDrw)) warns.push(where + ': only ' + r1(sz.w) + ' wide — too narrow for drawers.');
+      lv.forEach(function (e) { e.z = sz; L[e.key] = e; if (e.kind === 'shelf') { e.fix = true; e.name = 'Shelf ' + (+e.key.split(':')[1] + 1); } });
+      zones.push(sz);
+    });
+
+    /* doors: open ones per bay, cut around outer drawer sets */
+    var top = H, bot = WH ? WH.ht : (C.hang ? -(I.dext || 0) : C.tall ? SK - (I.dext || 0) : SK), doors = [], DOORSEG = [];
+    /* front items: fronts run from 2 under the top board down to the skirting less the extend */
+    var FR = [], fTop = H - P - 2, fBot = SK - (I.dext || 0);
+    if (C.fronts) {
+      bot = fBot; top = fTop;
+      (C.fs || []).forEach(function (r) { if (r.t === 'drawer') { FR.push({ cols: r.cols, y: top - I.dH, h: I.dH, across: true }); top -= I.dH; } });
+      if (C.drawers === 'rows') { var rh = (fTop - fBot) / C.rows; for (var ri = 0; ri < C.rows; ri++) FR.push({ cols: 1, y: fTop - (ri + 1) * rh, h: rh - 3, across: true }); }
+    }
+    var NDOOR = slide ? C.doors.n : (PER() || [1]).reduce(function (a, b) { return a + b; }, 0);
+    var DWU = slide ? 0 : (NDOOR === 1 ? W : W / NDOOR - 2);      // every open door the same width, as the sheet cuts them
+    function firstDoor(b) { var s2 = 0; for (var i2 = 0; i2 < b; i2++) s2 += PER()[i2]; return s2; }
+    /* kitchen fronts, top down */
+    var KF = [];
+    if (C.kit) {
+      var G = /^yes/i.test(String(I.gola)) ? 30 : 4, F = H - SK - G, kt = C.kit, wd = /wooden/i.test(String(I.dType)) ? 0 : 1;
+      var MD = I.mD, LD = I.lD, XD = I.xD;
+      if (kt === 'std') { var sk = stdKind(); kt = sk === 'doors' ? 'doors' : sk === 'bpo' ? 'pullout' : sk === 'none' ? 'open' : 'drawers'; if (sk === 't2') { MD = 0; LD = 2; XD = 0; } if (sk === 't3') { MD = 2; LD = 1; XD = 0; } }
+      var drw = function (area) { var u = MD + 2 * LD + 3 * XD; if (!u) return; [[MD, 1], [LD, 2], [XD, 3]].forEach(function (a) { for (var i3 = 0; i3 < a[0]; i3++) KF.push({ t: 2, u: a[1], w: W - 3, h: a[1] * area / u - 3 }); }); };
+      if (kt === 'doors') for (var d3 = 0; d3 < Math.max(1, I.nD); d3++) KF.push({ t: 1, u: 0, w: W / I.nD - 3, h: F });
+      if (kt === 'drawers') drw(F);
+      if (kt === 'd1s') { KF.push({ t: 2, u: 1, w: W - 3, h: I.dH - 3 }); for (var d4 = 0; d4 < I.nD; d4++) KF.push({ t: 1, u: 0, w: W / I.nD - 3, h: F - I.dH }); }
+      if (kt === 'hob') { KF.push({ t: 3, u: 0, w: W - 3, h: I.flapH - 3 }); drw(F - I.flapH); }
+      if (kt === 'oven') KF.push(/^yes/i.test(String(I.dBelow)) ? { t: 2, u: 2, w: W - 3, h: F - I.ovH - 3 } : { t: 7, u: 0, w: W - 3, h: F - I.ovH - 3 });
+      if (kt === 'panel') KF.push({ t: 5, u: 0, w: W - 3, h: F });
+      if (kt === 'pullout') KF.push({ t: 4, u: 0, w: W - 3, h: F });
+      if (kt === 'baskets') { var nb3 = I.nBk + I.nWd; for (var b3 = 0; b3 < nb3; b3++) KF.push({ t: b3 < I.nBk ? 6 : 2, u: 2, w: W - 3, h: F / nb3 - 3 }); }
+      var yk = H - G; KF.forEach(function (f) { if (f.t === 1 && KF.some(function (o) { return o !== f && o.t === 1 && o.y != null; })) { var o2 = KF.filter(function (o) { return o.t === 1 && o.y != null; })[0]; f.y = o2.y; return; } f.y = yk - f.h - (f.t === 5 || (f.t === 1 && kt === 'doors') || f.t === 4 ? 0 : 3); yk = f.y; });
+      if (kt === 'oven') warns.length || 0;
+      I.kWood = wd;
+    }
+    var GR = C.grid ? gridCalc() : null;
+    if (GR) GR.warns.forEach(function (w) { warns.push(w); });
+    if (!slide && !C.roll && !C.frame && !C.drawers && !C.kit && !C.grid) {
+      var XB = {}, CUTS = {};
+      if (C.tall) { var tc = []; if (C.tall >= 2) tc.push(H - I.uH); if (C.tall >= 3) tc.push(H - I.uH - I.mH); CUTS[0] = tc; }
+      if (C.cuts) zones.forEach(function (z) { z.lv.forEach(function (e) { if (S.cut && S.cut[e.key] && !z.side) (CUTS[z.b] = CUTS[z.b] || []).push(y0 + e.y); }); });
+      zones.forEach(function (z) {
+        z.lv.forEach(function (e) {
+          if (e.kind !== 'xblock') return;
+          var lo = e.y - e.h / 2, hi = e.y + e.h / 2, atB = lo <= z.seg.lo + 0.5, atT = hi >= z.seg.hi - 0.5;
+          e.botB = !atB; e.topB = !atT;
+          e.fl = (atB && z.seg.lo <= 0.5) ? bot : y0 + lo; e.fh = (atT && z.seg.hi >= IH - 0.5) ? top : y0 + hi;
+          (XB[z.b] = XB[z.b] || []).push(e);
+        });
+      });
+      for (var db = 0; db < n; db++) {
+        var k = PER()[db], d0 = firstDoor(db), xL = d0 * W / NDOOR, xR = (d0 + k) * W / NDOOR, dw = DWU;
+        var gap = WH ? 3 : 0;
+        var bands = (XB[db] || []).sort(function (a, c) { return a.fl - c.fl; }), ds = [], cu = bot;
+        bands.forEach(function (e) {
+          var per = S.xm[e.key] === 'per' && k > 1, cols = per ? k : 1, fw = per ? dw : (NDOOR === 1 ? W : xR - xL - 2), tt = e.fh - e.fl, y = e.fl;
+          gap = 3;
+          e.fac = [];
+          for (var qq = 0; qq < e.xn; qq++) {
+            var fh = tt / e.xn;
+            for (var jj = 0; jj < cols; jj++) e.fac.push({ x: per ? xL + jj * W / NDOOR + 1 : xL + 1, w: fw, y: y, h: fh - 3 });
+            y += fh;
+          }
+          e.cols = cols; e.fw = fw; e.fhh = tt / e.xn - 3;
+          if (e.fl - cu > 3) { if (e.fl - cu < 100) warns.push('Bay ' + (db + 1) + ': only ' + r1(e.fl - cu) + ' mm of door left beside the outer drawers.'); ds.push([cu, e.fl]); }
+          cu = Math.max(cu, e.fh);
+        });
+        (CUTS[db] || []).sort(function (a, c) { return a - c; }).forEach(function (yc) { if (yc - cu > 50) { ds.push([cu, yc]); cu = yc; gap = C.tall ? 0 : 2; } });
+        if (top - cu > 3) { if (bands.length && top - cu < 100) warns.push('Bay ' + (db + 1) + ': only ' + r1(top - cu) + ' mm of door left above the outer drawers.'); ds.push([cu, top]); }
+        DOORSEG.push({ b: db, k: k, span: xR - xL, segs: ds.map(function (a) { return a[1] - a[0] - gap; }) });
+        ds.forEach(function (a) {
+          for (var jj = 0; jj < k; jj++) doors.push({ x: NDOOR === 1 ? 0 : xL + jj * W / NDOOR + 1, w: dw, y: a[0], h: a[1] - a[0] - gap, hinge: (k === 1 || jj === 0) ? 'L' : 'R', b: db });
+        });
+        if (ds.length > 3) warns.push('Bay ' + (db + 1) + ': more than 3 door pieces — the cut list takes the first 3.');
+      }
+    }
+
+    /* bottom wheel drawers: single or double per bay, a centre under every bay partition */
+    var WS = [];
+    if (WH) for (var wb = 0; wb < n; wb++) {
+      var wsh = slide ? W / n : PER()[wb] * W / NDOOR, wxL = slide ? wb * W / n : firstDoor(wb) * W / NDOOR, wxR = wxL + wsh, c = S.wc[wb] || 1;
+      WS.push({ b: wb, xL: wxL, xR: wxR, c: c, fw: c > 1 ? wsh / c - 4 : wsh - (n > 1 ? 3 : 0), cw: (B[wb] - (c - 1) * P) / c });
+    }
+
+    /* ── hidden inputs: what the sheet needs to cut this arrangement ── */
+    var want = {}, k2;
+    HID.forEach(function (h) { want[h] = 0; });
+    for (var hb = 0; hb < n; hb++) {
+      want['bw' + (hb + 1)] = r1(B[hb]);
+      var dsg = DOORSEG[hb];
+      if (dsg) { want['bs' + (hb + 1)] = r1(dsg.span); want['bk' + (hb + 1)] = dsg.k; dsg.segs.slice(0, 3).forEach(function (v, si) { want['bd' + (hb + 1) + '_' + (si + 1)] = r1(v); }); }
+    }
+    WS.forEach(function (s) { want['wc' + (s.b + 1)] = s.c; want['wf' + (s.b + 1)] = r1(s.fw); want['wb' + (s.b + 1)] = r1(s.cw); });
+    // shelves grouped by width: full depth (fix), pushed (removable), beside a split / small partition (half)
+    var grp = { fx: {}, rm: {}, hs: {} };
+    function addW(g, w, qn) { w = Math.round(w); grp[g][w] = (grp[g][w] || 0) + (qn || 1); }   // whole mm: the cut list is in whole mm
+    var LKW = [], BDS = {}, SRS = {}, XSS = {};
+    zones.forEach(function (z) {
+      z.lv.forEach(function (e) {
+        if (e.kind === 'shelf') addW(z.side ? 'hs' : (e.fix ? 'fx' : 'rm'), z.w);
+        if (e.kind === 'dshelf') addW('fx', z.w);
+        if (e.kind === 'locker') LKW.push(r1(z.w));
+        if (isDrw(e)) {
+          var pk = pkOf(e.key), gk = [Math.round(z.w), e.h, pk.l, pk.r].join('|'), M = e.kind === 'drawer' ? BDS : SRS;
+          M[gk] = (M[gk] || 0) + 1;
+        }
+        if (e.kind === 'xblock' && e.fac) {
+          var nb2 = (e.botB ? 1 : 0) + (e.topB ? 1 : 0), xk = [r1(z.w), r1(e.fw), r1(e.fhh + 3), e.cols, e.xn, nb2, r1((e.h - nb2 * P) / e.xn)].join('|');
+          XSS[xk] = (XSS[xk] || 0) + 1;
+        }
+      });
+    });
+    sps.filter(function (s) { return !s.bad; }).forEach(function (s) {
+      if (s.vt < IH) addW('fx', B[s.bay]);
+      if (s.vb > 0 && !s.shareBot) addW('fx', B[s.bay]);
+    });
+    function fill(g, wk, qk, lim, label) {
+      var ws = Object.keys(grp[g]).sort(function (a, b) { return b - a; });
+      if (ws.length > lim) warns.push('More than ' + lim + ' different ' + label + ' widths — the cut list takes the first ' + lim + '.');
+      ws.slice(0, lim).forEach(function (w, ix) { want[wk + (ix + 1)] = +w; want[qk + (ix + 1)] = grp[g][w]; });
+    }
+    fill('fx', 'fxW', 'fxQ', LIM.fx, 'fix shelf'); fill('rm', 'rmW', 'rmQ', LIM.rm, 'removable shelf'); fill('hs', 'hsW', 'hsQ', LIM.hs, 'half shelf');
+    /* each piece points at its own rows of the cut list, so the selection box can show them */
+    var CUT = {}, SLOT = { fx: {}, rm: {}, hs: {} }, SNM = { fx: 'FIX SHELF ', rm: 'REMOVABLE SHELF ', hs: 'HALF SHELF ' };
+    ['fx', 'rm', 'hs'].forEach(function (g) { Object.keys(grp[g]).sort(function (a, b) { return b - a; }).forEach(function (w, ix) { SLOT[g][w] = ix + 1; }); });
+    function shRow(g, w) { var s2 = SLOT[g][Math.round(w)]; return s2 ? [SNM[g] + s2] : []; }
+    var lkIx = 0, bdK = Object.keys(BDS), srK = Object.keys(SRS), xsK = Object.keys(XSS);
+    zones.forEach(function (z) {
+      z.lv.forEach(function (e) {
+        if (e.kind === 'shelf') CUT[e.key] = { rows: shRow(z.side ? 'hs' : (e.fix ? 'fx' : 'rm'), z.w) };
+        if (e.kind === 'dshelf') CUT[e.key] = { rows: shRow('fx', z.w) };
+        if (e.kind === 'locker') CUT[e.key] = { sub: 'Locker ' + (++lkIx) };
+        if (isDrw(e)) {
+          var pk2 = pkOf(e.key), gk2 = [Math.round(z.w), e.h, pk2.l, pk2.r].join('|');
+          CUT[e.key] = { sub: (e.kind === 'drawer' ? 'Big Drawer ' + (bdK.indexOf(gk2) + 1) : 'Small Drawer Row ' + (srK.indexOf(gk2) + 1)) };
+        }
+        if (e.kind === 'xblock' && e.fac) {
+          var nb3 = (e.botB ? 1 : 0) + (e.topB ? 1 : 0), xk2 = [r1(z.w), r1(e.fw), r1(e.fhh + 3), e.cols, e.xn, nb3, r1((e.h - nb3 * P) / e.xn)].join('|');
+          CUT[e.key] = { sub: 'Outer Drawer Set ' + (xsK.indexOf(xk2) + 1) };
+        }
+      });
+    });
+    sps.filter(function (s) { return !s.bad; }).forEach(function (s, ix) {
+      var ki = S.sp.indexOf(s), sh2 = shRow('fx', B[s.bay]);
+      CUT['sp:' + ki + ':body'] = { rows: ['SPLIT VERTICAL ' + (ix + 1)] }; CUT['sp:' + ki + ':top'] = { rows: sh2 }; CUT['sp:' + ki + ':bot'] = { rows: sh2 };
+    });
+    MP.forEach(function (m, ix) { CUT[m.key] = { rows: ['SMALL PARTITION ' + (ix + 1)] }; });
+    CUT['cs:0'] = { rows: ['LEFT SIDE'] }; CUT['cs:1'] = { rows: ['RIGHT SIDE'] }; CUT['ct:0'] = { rows: ['TOP'] };
+    CUT['cb:0'] = { rows: ['BOTTOM'] }; CUT['cg:0'] = { rows: ['SKIRTING'] };
+    for (var cvb = 0; cvb < n - 1; cvb++) CUT['cv:' + cvb] = { rows: ['VERTICAL PARTITION'] };
+    WS.forEach(function (s) { CUT['wd:' + s.b] = { sub: n > 1 ? 'Bottom Wheel Drawer Bay ' + (s.b + 1) : 'Bottom Wheel Drawers' }; });
+    var svs = sps.filter(function (s) { return !s.bad; });
+    svs.slice(0, LIM.sv).forEach(function (s, ix) { want['svH' + (ix + 1)] = r1(s.vt - s.vb); });
+    MP.slice(0, LIM.mp).forEach(function (m, ix) { want['mpH' + (ix + 1)] = r1(m.hi - m.lo); });
+    if (MP.length > LIM.mp) warns.push('More than ' + LIM.mp + ' small partitions — the cut list takes the first ' + LIM.mp + '.');
+    LKW.slice(0, LIM.lk).forEach(function (w, ix) { want['lkW' + (ix + 1)] = w; });
+    [['bd', BDS], ['sr', SRS]].forEach(function (a) {
+      var t = a[0], ks = Object.keys(a[1]);
+      if (ks.length > LIM[t]) warns.push('More than ' + LIM[t] + ' different ' + (t === 'bd' ? 'big drawer' : 'small drawer row') + ' sizes — the cut list takes the first ' + LIM[t] + '.');
+      ks.slice(0, LIM[t]).forEach(function (gk, ix) {
+        var v = gk.split('|').map(Number), x = ix + 1;
+        want[t + 'W' + x] = v[0]; want[t + 'H' + x] = v[1]; want[t + 'L' + x] = v[2]; want[t + 'R' + x] = v[3]; want[t + 'Q' + x] = a[1][gk];
+      });
+    });
+    Object.keys(XSS).slice(0, LIM.xs).forEach(function (gk, ix) {
+      var v = gk.split('|').map(Number), x = ix + 1;
+      want['xsW' + x] = v[0]; want['xsF' + x] = v[1]; want['xsH' + x] = v[2]; want['xsC' + x] = v[3]; want['xsN' + x] = v[4]; want['xsB' + x] = v[5]; want['xsS' + x] = v[6]; want['xsQ' + x] = XSS[gk];
+    });
+
+    /* ── the new way: every piece as an instance for the rules sheet (asm-rules.js) ──
+       No slots and no limits: each shelf, drawer, split … is listed with its own sizes. */
+    var inst = [];
+    function pi(kind, vars, key, cnt2) { inst.push({ kind: kind, n: cnt2 || 1, vars: vars, key: key || '' }); }
+    if (slide) pi('sliding door', { NDOOR: C.doors.n });
+    if (GR) {
+      GR.regions.forEach(function (rg, ri) { pi('open door', { DOOR_H: r1(rg.h), DOOR_SPAN: r1(rg.w), DOOR_K: 1, DOOR_W: r1(rg.w) }, 'gd:' + ri); });
+      for (var gr = 0; gr + 1 < GR.nr; gr++) GR.bays.forEach(function (bb, b) { pi('fix shelf', { SH_W: Math.round(B[b]) }, 'gl:' + gr + ':' + b); });
+    }
+    DOORSEG.forEach(function (ds) { ds.segs.forEach(function (h, si) { pi('open door', { DOOR_H: r1(h), DOOR_SPAN: r1(ds.span), DOOR_K: ds.k }, 'door:' + ds.b + ':' + si, ds.k); }); });
+    /* drawer fronts of front items: a row across (service tables, side tables) or one drawer per column (TV units) */
+    var FD = [];
+    if (C.drawers === 'cols') {
+      var rt = RAT(), rs2 = rt.reduce(function (a, b) { return a + b; }, 0), fx2 = 0;
+      rt.forEach(function (r, b) { var cw = W * r / rs2; FD.push({ key: 'fd:' + b, x: fx2, w: cw - 2, y: fBot, h: fTop - fBot, iw: B[b], n: 1 }); fx2 += cw; });
+    }
+    FR.forEach(function (r, ri) {
+      var c = r.cols, fw = c === 1 ? W : W / c - 2, iw = (W - 2 * P - (c - 1) * P) / c;
+      for (var j = 0; j < c; j++) FD.push({ key: 'fr:' + ri + ':' + j, row: ri, x: j * W / c + (c > 1 ? 1 : 0), w: fw, y: r.y, h: r.h, iw: iw, n: 1, c: c });
+      if (c > 1) pi('drawer divider', { FH: r1(r.h) }, 'fr:' + ri + ':div', c - 1);
+    });
+    var KFG = {};
+    KF.forEach(function (f) { var k = [f.t, r1(f.w), r1(f.h), f.u].join('|'); KFG[k] = (KFG[k] || 0) + 1; });
+    Object.keys(KFG).forEach(function (k) { var v = k.split('|').map(Number); pi('kitchen front', { T: v[0], FW: v[1], FH: v[2], U: v[3] }, 'kf:' + k, KFG[k]); });
+    var FDG = {};
+    FD.forEach(function (f) { var k = [r1(f.w), r1(f.h), Math.round(f.iw)].join('|'); FDG[k] = (FDG[k] || 0) + 1; });
+    Object.keys(FDG).forEach(function (k) { var v = k.split('|').map(Number); pi('front drawer', { FW: v[0], FH: v[1], IW: v[2] }, 'fd:' + k, FDG[k]); });
+    if (n > 1) pi('partition', {}, 'cv', n - 1);
+    zones.forEach(function (z) {
+      z.lv.forEach(function (e) {
+        if (e.kind === 'shelf') pi(z.side ? 'half shelf' : (e.fix ? 'fix shelf' : 'removable shelf'), { SH_W: Math.round(z.w) }, e.key);
+        if (e.kind === 'dshelf') pi('fix shelf', { SH_W: Math.round(z.w) }, e.key);
+        if (e.kind === 'locker') pi('locker', { LK_W: r1(z.w) }, e.key);
+        if (isDrw(e)) { var pk9 = pkOf(e.key); pi(e.kind === 'drawer' ? 'big drawer' : 'small drawer row', { DW: Math.round(z.w), DH: e.h, PK_L: pk9.l, PK_R: pk9.r }, e.key); }
+        if (e.kind === 'xblock' && e.fac) {
+          var nb9 = (e.botB ? 1 : 0) + (e.topB ? 1 : 0);
+          pi('outer drawer set', { XW: r1(z.w), XF: r1(e.fw), XH: r1(e.fhh + 3), XC: e.cols, XN: e.xn, XB: nb9, XS: r1((e.h - nb9 * P) / e.xn) }, e.key);
+        }
+      });
+    });
+    sps.filter(function (s) { return !s.bad; }).forEach(function (s) {
+      var ki9 = S.sp.indexOf(s);
+      pi('split vertical', { SV_H: r1(s.vt - s.vb) }, 'sp:' + ki9 + ':body');
+      if (s.vt < IH) pi('fix shelf', { SH_W: Math.round(B[s.bay]) }, 'sp:' + ki9 + ':top');
+      if (s.vb > 0 && !s.shareBot) pi('fix shelf', { SH_W: Math.round(B[s.bay]) }, 'sp:' + ki9 + ':bot');
+    });
+    MP.forEach(function (m) { pi('small partition', { MP_H: r1(m.hi - m.lo) }, m.key); });
+    WS.forEach(function (s) { pi('wheel drawers', { WC: s.c, WF: r1(s.fw), WB: r1(s.cw) }, 'wd:' + s.b); });
+    var cutItem = { W: W, H: H, D: D, P: P, SK: SK, QTY: +I.qty || 1, WHEELS: WH ? 1 : 0, WHT: WH ? WH.ht : 0, PUSH: push,
+      NBAY: n, NDOOR: NDOOR, SLIDE: slide ? 1 : 0, BASE: String(I.base || ''),
+      TX: I.TX || 0, FRONTS: C.fronts ? 1 : 0, STRIP: I.strip || 70, STRIPS: (C.strips || (C.kit === 'std' && /strip/i.test(String(I.topT)))) ? 1 : 0, NOBACK: (C.noBack || (C.kit === 'std' && /^no/i.test(String(I.backReq)))) ? 1 : 0, NOCARC: C.noCarc ? 1 : 0, OVEN: C.kit === 'oven' ? 1 : 0, RAIL: C.kit === 'd1s' ? 1 : 0, DT: I.kWood == null ? 1 : I.kWood, HANG: C.hang ? 1 : 0, CUT: C.cuts ? 1 : 0, ROLL: C.roll ? 1 : 0, NOBOTTOM: C.noBottom ? 1 : 0, PATTE: C.patte ? 1 : 0, FRAME: C.frame ? 1 : 0 };
+
+    // visible counts the 3D owns: shelves by type, and any count changed in 3D
+    var nfx = 0, nrm = 0;
+    zones.forEach(function (z) { if (z.side) return; z.lv.forEach(function (e) { if (e.kind === 'shelf') { if (e.fix) nfx++; else nrm++; } }); });
+    var io = {};
+    HID.forEach(function (h) { if (Math.abs((+I[h] || 0) - want[h]) > 0.05) io[h] = want[h]; });
+    if (I.nFx !== nfx) io.nFx = nfx;
+    if (I.nRm !== nrm) io.nRm = nrm;
+    COUNTS.forEach(function (c2) { if (S.cnt[c2] != null && S.cnt[c2] !== I[c2]) io[c2] = S.cnt[c2]; });
+    if (S.wantSp && I.nSp < 1) io.nSp = 1;
+    if (S.zeroHs && I.nHs > 0) io.nHs = 0;
+    var lay = save(S);
+    if (I.layout !== lay) io.layout = lay;
+
+    /* ── parts ── */
+    var parts = [], openA = cl(+p.dopen || 0, 0, 100) / 100 * Math.PI * 0.62, draw = cl(+p.draw || 0, 0, 100) / 100;
+    function add(role, x, y, z, w, h, d, ex) {
+      var pt = { role: role, w: w, h: h, d: d, x: x + w / 2 - W / 2, y: y + h / 2, z: z + d / 2 - D / 2 };
+      if (ex) for (var kx in ex) pt[kx] = ex[kx];
+      parts.push(pt); return pt;
+    }
+    function dbox(x, y, z, w, h, d, ex) {      // a drawer box as boards, so it reads as a drawer when pulled out
+      var t = P;
+      add('drawerbox', x, y, z, t, h, d, ex); add('drawerbox', x + w - t, y, z, t, h, d, ex);
+      add('drawerbox', x + t, y, z, w - 2 * t, h, t, ex); add('drawerbox', x + t, y, z + d - t, w - 2 * t, h, t, ex);
+      add('drawerbox', x + t, y, z + t, w - 2 * t, 6, d - 2 * t, ex);
+    }
+    function handleH(cx, cy, zf, len, ex) {     // a bar handle across a drawer front
+      var o = { role: 'knob', tag: 'HANDLE' }; if (ex) for (var kx in ex) if (kx === 'move' || kx === 'key') o[kx] = ex[kx];
+      add('knob', cx - len / 2, cy - 8, zf + 26, len, 16, 16, o);
+    }
+    var info = function (key, tag, note) { return { move: 'info', key: key, noV: true, tag: tag, note: note }; };
+    if (C.frame) {                         // framing loft: only the doors
+      var fn = PER()[0], fw0 = W / fn - 2;
+      for (var fi = 0; fi < fn; fi++) add('door', fi * W / fn + 1, 0, D - 18, fw0, H, 18, { tag: 'Door ' + (fi + 1) });
+      R = { n: n, W: W, H: H, D: D, P: P, B: B, SD: SD, IH: IH, y0: y0, segs: segs, Z: Z, L: L, MP: MP, MZ: MZ, bayX: bayX, splitX: splitX, slide: slide }; S._R = R;
+      return { parts: parts, tags: [], cut: {}, notes: warns.map(function (w) { return ['warn', w]; }), hud: fn + ' doors', inputsOut: Object.keys(io).length ? io : null,
+        rules: { family: C.fam, item: cutItem, inst: [] } };
+    }
+    add('side', 0, 0, 0, P, H, D, info('cs:0', 'Left side', 'Cut ' + H + ' × ' + D));
+    add('side', W - P, 0, 0, P, H, D, info('cs:1', 'Right side', 'Cut ' + H + ' × ' + D));
+    if (C.fronts) add('carcass', 0, H - P, 0, W, P, D + (I.TX || 0), info('ct:0', 'Top', 'Cut ' + W + ' × ' + (D + (I.TX || 0))));
+    else add('carcass', P, H - P, 0, W - 2 * P, P, D, info('ct:0', 'Top', 'Cut ' + r1(W - 2 * P) + ' × ' + D));
+    var BY = WH ? WH.ht : SK;
+    if (!C.noBottom) add('carcass', P, BY, 0, W - 2 * P, P, D, info('cb:0', 'Bottom', 'Cut ' + r1(W - 2 * P) + ' × ' + D));
+    if (!C.noBack) add('back', P, BY + P, 8, W - 2 * P, H - BY - 2 * P, 8, { tag: 'BACK' });
+    if (C.patte) { add('filler', P, BY, 0, 80, H - P, P, { tag: 'Back patte' }); add('filler', W - P - 80, BY, 0, 80, H - P, P, { tag: 'Back patte' }); }
+    if (C.roll) add('door', P, BY + P, D - 6, W - 2 * P, H - 2 * P, 6, { tag: 'Rolling shutter' });
+    if (SK > 0 && !WH) add('skirting', P, 0, FZ - 40, W - 2 * P, SK, P, info('cg:0', 'Skirting', 'Cut ' + r1(W - 2 * P) + ' × ' + SK));
+    for (var vb = 0; vb < n - 1; vb++) add('partition', bayX(vb) + B[vb], y0, 0, P, IH, slide ? D - 100 : D - 50, info('cv:' + vb, 'Vertical partition', 'Between bay ' + (vb + 1) + ' and bay ' + (vb + 2) + ' · cut ' + r1(IH) + ' × ' + (slide ? D - 100 : D - 50)));
+    if (WH) {
+      var wh = WH.ht, fz = slide ? D - 18 : D, wo = draw * (D - 80) * 0.6;
+      for (var wb2 = 1; wb2 < n; wb2++) add('divider', bayX(wb2) - P, 0, P, P, wh, D - (slide ? P : 50), { tag: 'Centre (under bay partition)' });
+      WS.forEach(function (s) {
+        var ex = { move: 'wd', key: 'wd:' + s.b, noV: true, tag: 'Bottom wheel drawer' + (n > 1 ? ' (bay ' + (s.b + 1) + ')' : ''),
+          note: (s.c > 1 ? 'Double' : 'Single') + ' · front ' + r1(s.fw) + ' × ' + (wh - (slide ? 7 : 8)) };
+        for (var jw = 0; jw < s.c; jw++) {
+          var x = bayX(s.b) + jw * (s.cw + P);
+          if (jw) add('divider', x - P, 0, P, P, wh, D - 50, ex);
+          var fx = s.c > 1 ? s.xL + jw * ((s.xR - s.xL) / s.c) + 2 : s.xL + (n > 1 ? 1.5 : 0);
+          add('bigdrawer', fx, 4, fz + wo, s.fw, wh - (slide ? 7 : 8), 18, ex);
+          handleH(fx + s.fw / 2, wh - 40, fz + wo + 18, Math.min(300, s.fw * 0.4), ex);
+          dbox(x + 13.5, 22, fz - (D - 80) + wo, s.cw - 27, wh - (slide ? 2 * P : 58) - 4, D - 80, ex);
+          [[x + 40, 40], [x + s.cw - 60, 40], [x + 40, D - 120], [x + s.cw - 60, D - 120]].forEach(function (a) { add('knob', a[0], 0, a[1] + wo, 20, 20, 40, ex); });
+        }
+      });
+    }
+    // doors
+    if (slide) {
+      var kd = C.doors.n, DW = WH ? W / kd : (W - 36 + (kd - 1) * 25) / kd, DH = WH ? H - 2 * P - 37 - WH.ht : H - SK - 2 * P - 43;
+      var x0 = []; for (i = 0; i < kd; i++) x0.push(P + i * (W - 2 * P - DW) / (kd - 1 || 1));
+      var sel = String(p.door == null ? 'closed' : p.door);
+      for (i = 0; i < kd; i++) {
+        var tx = x0[i];
+        if (sel !== 'closed' && +sel === i) tx = i < kd - 1 ? x0[i + 1] : x0[i - 1];
+        add('door', tx, (WH ? WH.ht : SK) + P + 20, i % 2 ? D - 34 : D - 62, DW, DH, 25, { tag: 'Sliding door ' + (i + 1) });
+      }
+    } else {
+      doors.forEach(function (d) {
+        var sgn = d.hinge === 'L' ? -1 : 1, hx = d.hinge === 'L' ? d.x - W / 2 : d.x + d.w - W / 2;   // the hinge edge
+        var piv = { x: hx, y: d.y + d.h / 2, z: D / 2, ry: sgn * openA };
+        parts.push({ role: 'door', w: d.w, h: d.h, d: 18, x: -sgn * d.w / 2, y: 0, z: 9, tag: 'Door (bay ' + (d.b + 1) + ')', pivot: piv });
+        var hl = Math.min(600, d.h * 0.35);
+        parts.push({ role: 'knob', w: 16, h: hl, d: 16, x: -sgn * (d.w - 55), y: 0, z: 18 + 34, tag: 'HANDLE', pivot: piv });
+      });
+    }
+    // grid doors and the shelves behind every row line
+    if (GR) {
+      GR.regions.forEach(function (rg, ri) { add('door', rg.x, rg.y, D, rg.w, rg.h, 18, { tag: 'Door ' + (ri + 1), note: r1(rg.w) + ' × ' + r1(rg.h) }); handleH(rg.x + 40, rg.y + rg.h / 2, D + 18, 16); });
+      for (var gr2 = 0; gr2 + 1 < GR.nr; gr2++) GR.bays.forEach(function (bb, b) { add('shelf', bayX(b), GR.ys[gr2] - 1.5 - P / 2, 18, B[b], P, SD, { tag: 'Fix shelf (door line)', note: 'Cut ' + Math.round(B[b]) + ' × ' + SD }); });
+    }
+    // kitchen fronts
+    var kx = 0;
+    KF.forEach(function (f, i) {
+      var role = f.t === 2 || f.t === 6 ? 'bigdrawer' : 'door', nmK = ['', 'Door', 'Drawer', 'Flap-down shutter', 'Pullout', 'Dishwasher panel', 'Basket', 'Filler'][f.t];
+      var x = f.t === 1 ? kx : 1.5; if (f.t === 1) kx += f.w + 3;
+      add(role, x, f.y, D, f.w, f.h, 18, { tag: nmK, note: r1(f.w) + ' × ' + r1(f.h) });
+    });
+    // drawer fronts of front items
+    (FD || []).forEach(function (f) {
+      var sl = draw * (D - 80) * 0.6, fx = { tag: 'Drawer', note: 'Facia ' + r1(f.w) + ' × ' + r1(f.h) + ' · box ' + r1(f.iw - 27 - 2 * P) + ' wide' };
+      add('bigdrawer', f.x, f.y, D + sl, f.w, f.h, 18, fx);
+      handleH(f.x + f.w / 2, f.y + f.h - 40, D + sl + 18, Math.min(300, f.w * 0.4), fx);
+    });
+    // pieces
+    zones.forEach(function (z) {
+      var x = z.x, zw = z.w;
+      z.lv.forEach(function (e) {
+        var yb = y0 + e.y - e.h / 2;
+        var mv = { move: 'lv', key: e.key, lo: y0 + e.lo, hi: y0 + e.hi };
+        function ex(o) { var r = {}, kx; for (kx in mv) r[kx] = mv[kx]; for (kx in o) r[kx] = o[kx]; return r; }
+        var nm = e.name, note = '';
+        if (isDrw(e)) {
+          var pk = pkOf(e.key), inn = zw - (pk.l + pk.r) * P, xi = x + pk.l * P, sl = draw * (SD - 60) * 0.7;
+          if (e.kind === 'drawer') note = 'Facia ' + r1(inn - 4) + ' × ' + (e.h - 2) + ' · packing ' + pk.l + ' | ' + pk.r + ' · box back ' + r1(inn - 27 - 2 * P) + ' × ' + (e.h - 52);
+          else note = 'Facia ' + r1(inn / 2 - 4) + ' × ' + (e.h - 2) + ' (2) · packing ' + pk.l + ' | ' + pk.r + ' · box back ' + r1((inn - P) / 2 - 27 - 2 * P) + ' × ' + (e.h - 32);
+          var dx = ex({ tag: nm, note: note });
+          for (j = 0; j < pk.l; j++) add('drawer', x + j * P, yb, BZ, P, e.h, SD, dx);
+          for (j = 0; j < pk.r; j++) add('drawer', x + zw - (j + 1) * P, yb, BZ, P, e.h, SD, dx);
+          if (e.kind === 'drawer') {
+            add('bigdrawer', xi + 2, yb + 1, FZ - 18 + sl, inn - 4, e.h - 2, 18, dx);
+            handleH(xi + inn / 2, yb + e.h / 2, FZ + sl, Math.min(300, inn * 0.4), dx);
+            dbox(xi + 13.5, yb + 26, FZ - 18 - (SD - 60) + sl, inn - 27, e.h - 52, SD - 60, dx);
+          } else {
+            var cx = xi + inn / 2, fw = inn / 2 - 2, sbw = (inn - P) / 2 - 27;
+            add('drawer', cx - P / 2, yb, BZ, P, e.h, SD - 50, dx);
+            add('bigdrawer', xi + 1, yb + 1, FZ - 18 + sl, fw, e.h - 2, 18, dx);
+            add('bigdrawer', cx + 1, yb + 1, FZ - 18 + sl, fw, e.h - 2, 18, dx);
+            handleH(xi + inn / 4, yb + e.h / 2, FZ + sl, Math.min(200, fw * 0.4), dx);
+            handleH(cx + inn / 4, yb + e.h / 2, FZ + sl, Math.min(200, fw * 0.4), dx);
+            dbox(xi + 13.5, yb + 26, FZ - 18 - (SD - 60) + sl, sbw, e.h - 52, SD - 60, dx);
+            dbox(cx + P / 2 + 13.5, yb + 26, FZ - 18 - (SD - 60) + sl, sbw, e.h - 52, SD - 60, dx);
+          }
+        }
+        if (e.kind === 'dshelf') add('shelf', x, yb, BZ, zw, P, SD, ex({ tag: 'Shelf over drawers', note: 'Cut ' + r1(zw) + ' × ' + SD }));
+        if (e.kind === 'xblock' && e.fac) {
+          var xo = draw * (SD - 30) * 0.7, c = e.cols, y1 = yb + (e.botB ? P : 0), ih = e.h - ((e.botB ? 1 : 0) + (e.topB ? 1 : 0)) * P, slot = ih / e.xn, cw = (zw - (c - 1) * P) / c;
+          var xx = ex({ tag: e.name, note: (c > 1 ? 'Double' : 'Single') + ' · front ' + r1(e.fw) + ' × ' + r1(e.fhh) });
+          if (e.botB) add('shelf', x, yb, BZ, zw, P, SD, xx);
+          if (e.topB) add('shelf', x, yb + e.h - P, BZ, zw, P, SD, xx);
+          for (j = 1; j < c; j++) add('divider', x + j * cw + (j - 1) * P, y1, BZ, P, ih, SD, xx);
+          for (var qx = 0; qx < e.xn; qx++) for (j = 0; j < c; j++) dbox(x + j * (cw + P) + 13.5, y1 + qx * slot + 25, D - (SD - 30) + xo, cw - 27, slot - 50, SD - 30, xx);
+          e.fac.forEach(function (fc) {
+            add('bigdrawer', fc.x, fc.y, D + xo, fc.w, fc.h, 18, xx);
+            handleH(fc.x + fc.w / 2, fc.y + fc.h / 2, D + xo + 18, Math.min(300, fc.w * 0.4), xx);
+          });
+        }
+        if (e.kind === 'locker') {          // upper + lower shelf, a 50 filler on the hinge side, the door beside it
+          var lx = ex({ tag: nm, note: 'Door ' + r1(zw - 54) + ' × ' + (I.lkH - 4) + ' · filler 50 × ' + I.lkH });
+          add('shelf', x, yb, BZ, zw, P, SD - push, lx); add('shelf', x, yb + e.h - P, BZ, zw, P, SD - push, lx);
+          add('filler', x, yb + P, BZ + SD - push - P, 50, I.lkH, P, lx);
+          add('lockerdoor', x + 52, yb + P + 2, BZ + SD - push - P, zw - 54, I.lkH - 4, P, lx);
+        }
+        if (e.kind === 'shelf') {
+          var stag = z.side ? 'Half shelf' : (e.fix ? 'Fix shelf' : 'Removable shelf');
+          var sdp = (e.fix && !z.side) ? SD : SD - push;
+          add(z.side ? 'halfshelf' : 'shelf', x, yb, BZ, zw, P, sdp, ex({ tag: stag + ' (' + nm.toLowerCase() + ')', note: 'Cut ' + r1(zw) + ' × ' + sdp }));
+        }
+      });
+    });
+    sps.filter(function (s) { return !s.bad; }).forEach(function (s) {
+      var ki = S.sp.indexOf(s), x = bayX(s.bay);
+      var note = 'Left ' + s.lwNow + ' | right ' + r1(B[s.bay] - P - s.lwNow) + (s.lw == null ? ' (centre)' : '') + ' · cut ' + r1(s.vt - s.vb) + ' × ' + SD;
+      function ex(part, tag) { return { move: 'sp', key: 'sp:' + ki + ':' + part, lo: 0, hi: H, note: note, tag: tag }; }
+      add('vertical', splitX(s), y0 + s.vb, BZ, P, s.vt - s.vb, SD, ex('body', 'Split vertical ' + (ki + 1)));
+      if (s.vt < IH) add('shelf', x, y0 + s.vt, BZ, B[s.bay], P, SD, ex('top', 'Split ' + (ki + 1) + ' · top fix shelf'));
+      if (s.vb > 0 && !s.shareBot) add('shelf', x, y0 + s.vb - P, BZ, B[s.bay], P, SD, ex('bot', 'Split ' + (ki + 1) + ' · bottom fix shelf'));
+    });
+    MP.forEach(function (m) {
+      add('vertical', m.x, y0 + m.lo, BZ, P, m.hi - m.lo, SD, { move: 'mp', key: m.key, tag: 'Small partition',
+        note: 'Left gap ' + r1(m.off) + ' | right gap ' + r1(m.z.w - P - m.off) + (m.centre ? ' (centre)' : '') + ' · cut ' + r1(m.hi - m.lo) + ' × ' + SD });
+    });
+    // empty spaces: right-click there to add a piece
+    zones.forEach(function (z) { add('zone', z.x, y0 + z.seg.lo, z.mp ? 30 : 24, z.w, z.seg.hi - z.seg.lo, 4, { zone: z.zk }); });
+
+    // bay names with swap arrows
+    var tags = [];
+    for (var tb = 0; tb < n; tb++) {
+      var acts = [];
+      if (tb > 0) acts.push({ id: 'swap:' + tb + ':' + (tb - 1), label: '◀', title: 'Swap with bay ' + tb });
+      acts.push({ text: 'BAY ' + (tb + 1) });
+      if (tb < n - 1) acts.push({ id: 'swap:' + tb + ':' + (tb + 1), label: '▶', title: 'Swap with bay ' + (tb + 2) });
+      tags.push({ x: bayX(tb) + B[tb] / 2 - W / 2, y: H + 110, z: D / 2, acts: acts });
+    }
+
+    R = { n: n, W: W, H: H, D: D, P: P, B: B, SD: SD, IH: IH, y0: y0, segs: segs, Z: Z, L: L, MP: MP, MZ: MZ, bayX: bayX, splitX: splitX, slide: slide };
+    S._R = R;
+    return {
+      parts: parts, tags: tags, cut: CUT,
+      notes: warns.map(function (w) { return ['warn', w]; }),
+      hud: (n > 1 ? 'Bays ' + B.map(r1).join(' / ') + ' mm' : 'Inside ' + r1(B[0]) + ' mm') + (WH ? ' · on bottom wheel drawers' : ''),
+      inputsOut: Object.keys(io).length ? io : null,
+      rules: { family: C.fam || (slide ? 'Sliding wardrobes' : 'Wardrobes'), item: cutItem, inst: inst },
+      grid: GR
+    };
+  }
+
+  /* ── interaction ─────────────────────────────────────────────────── */
+  function withS(st, p) { S = st; R = st._R; if (p) { C = CFG[String(p._variant || '').toLowerCase()] || CFG['3dw']; } }
+  function bayAt(x) { for (var b = 0; b < R.n; b++) if (x < R.bayX(b) + R.B[b] + R.P / 2) return b; return R.n - 1; }
+  function zoneAt(x, y) {
+    var mz = R.MZ.filter(function (z) { return x >= z.x - 2 && x <= z.x + z.w + 2 && y >= z.seg.lo - 2 && y <= z.seg.hi + 2; })[0];
+    if (mz) return { b: mz.b, seg: mz.seg, side: mz.side, zk: mz.zk, mp: mz.mp };
+    var b = bayAt(x), sg = R.segs[b];
+    var seg = sg.filter(function (s) { return y >= s.lo && y <= s.hi; })[0] ||
+      sg.reduce(function (a, s) { return Math.abs((s.lo + s.hi) / 2 - y) < Math.abs((a.lo + a.hi) / 2 - y) ? s : a; }, sg[0]);
+    var side = seg.t === 'S' ? (x < R.splitX(seg.sp) + R.P / 2 ? 'L' : 'R') : null;
+    return { b: b, seg: seg, side: side, zk: b + ':' + seg.i + ':' + (side || 'F') };
+  }
+  function spOf(k) { var a = String(k).split(':'); return { i: +a[1], part: a[2] }; }
+
+  /* One fix shelf can carry a vertical above it and one below it: verticals
+     that share a shelf keep sharing it, and one brought within 40 mm snaps on. */
+  function joinShelf(i, s0, body) {
+    var s = S.sp[i], P = R.P, SN = 40;
+    function same(o) { return o !== s && o.bay === s.bay; }
+    if (s0.dn >= 0 && S.sp[s0.dn] && S.sp[s0.dn].bay === s.bay) { var o1 = S.sp[s0.dn]; o1.vt = Math.max(o1.vb + SPLIT_MIN, s.vb - P); s.vb = o1.vt + P; }
+    else S.sp.forEach(function (o) { if (same(o) && Math.abs(o.vt + P - s.vb) < SN && o.vt + P < s.vt - SPLIT_MIN) { var d = o.vt + P - s.vb; s.vb += d; if (body) s.vt += d; } });
+    if (s0.up >= 0 && S.sp[s0.up] && S.sp[s0.up].bay === s.bay) { var o2 = S.sp[s0.up]; o2.vb = Math.min(o2.vt - SPLIT_MIN, s.vt + P); s.vt = o2.vb - P; }
+    else S.sp.forEach(function (o) { if (same(o) && Math.abs(o.vb - (s.vt + P)) < SN && o.vb - P > s.vb + SPLIT_MIN) { var d = o.vb - P - s.vt; s.vt += d; if (body) s.vb += d; } });
+  }
+
+  // Core drag: y and x of the point under the pointer, in the core's frame.
+  function drag(st, d, y, x) {
+    withS(st); if (!R) return false;
+    var xi = (x == null) ? null : x + R.W / 2, yi = y - R.y0;
+    if (d.move === 'sp') {
+      var o = spOf(d.key), s = S.sp[o.i]; if (!s) return false;
+      if (!d._s0) {
+        d._s0 = { vb: s.vb, vt: s.vt, lw: s.lwNow, y: yi, x: xi,
+          up: S.sp.findIndex(function (t, j) { return j !== o.i && t.bay === s.bay && Math.abs(t.vb - (s.vt + R.P)) < 1; }),
+          dn: S.sp.findIndex(function (t, j) { return j !== o.i && t.bay === s.bay && Math.abs(t.vt + R.P - s.vb) < 1; }) };
+      }
+      if (o.part === 'body') {
+        var len = d._s0.vt - d._s0.vb, nb = cl(d._s0.vb + yi - d._s0.y, 0, R.IH - len);
+        if (nb < 40) nb = 0; if (nb + len > R.IH - 30) nb = R.IH - len;
+        s.vb = nb; s.vt = nb + len;
+        if (xi != null && d._s0.x != null) {
+          var b = bayAt(xi);
+          if (b !== s.bay) { if (!S.sp.some(function (t, j) { return j !== o.i && t.bay === b; })) { s.bay = b; s.lw = null; d._s0.lw = (R.B[b] - R.P) / 2; d._s0.x = xi; } }
+          else { var fr = R.B[b] - R.P, lw = cl(d._s0.lw + xi - d._s0.x, SIDE_MIN, fr - SIDE_MIN); s.lw = Math.abs(lw - fr / 2) < 20 ? null : lw; }
+        }
+      } else if (o.part === 'top') { var v = cl(yi, s.vb + SPLIT_MIN, R.IH); if (v > R.IH - R.P - 20) v = R.IH; s.vt = v; }
+      else { var w = cl(yi, 0, s.vt - SPLIT_MIN); if (w < R.P + 30) w = 0; s.vb = w; }
+      joinShelf(o.i, d._s0, o.part === 'body');
+      return true;
+    }
+    if (d.move === 'mp') {
+      var m = R.MP.filter(function (t) { return t.key === d.key; })[0], sm = m && S.mp[m.i];
+      if (!sm || xi == null) return false;
+      if (!d._m0) d._m0 = { off: m.off, x: xi };
+      var mid = (m.z.w - R.P) / 2, off = cl(d._m0.off + xi - d._m0.x, 50, m.z.w - R.P - 50);
+      sm.off = Math.abs(off - mid) < 20 ? null : Math.round(off);
+      return true;
+    }
+    if (d.move !== 'lv') return false;
+    var e = R.L[d.key]; if (!e) return false;
+    if (d._dy == null) d._dy = yi - e.y;
+    var yy = yi - d._dy, k = d.key;
+    var t = (xi != null && e.kind !== 'dshelf') ? zoneAt(xi, yy) : null;
+    if (t && t.side && e.kind === 'xblock') t = null;
+    // switch bay / side only well inside it, and only into a free gap big enough
+    if (t && t.zk !== e.zk) {
+      var nz = R.Z[t.zk], mg = nz ? Math.min(80, nz.w * 0.2) : 0;
+      if (!nz || xi < nz.x + mg || xi > nz.x + nz.w - mg) t = null;
+      else {
+        var its = nz.lv.filter(function (q2) { return q2.key !== k; }).sort(function (a, c) { return a.y - c.y; }), lo = nz.seg.lo, ok = false;
+        for (var jj = 0; jj <= its.length; jj++) {
+          var hi = jj < its.length ? its[jj].y - its[jj].h / 2 : nz.seg.hi;
+          if (yy >= lo - e.h / 2 && yy <= hi + e.h / 2 && hi - lo >= e.h - 0.5) { ok = true; break; }
+          if (jj < its.length) lo = its[jj].y + its[jj].h / 2;
+        }
+        if (!ok) t = null;
+      }
+    }
+    if (t && t.zk !== e.zk) {
+      S.col[k] = t.b; S.side[k] = t.side;
+      if (t.mp) S.mz[k] = { id: t.mp, s: t.side }; else delete S.mz[k];
+      S.y[k] = cl(yy, t.seg.lo + e.h / 2, t.seg.hi - e.h / 2);
+    } else S.y[k] = cl(yy, e.lo, e.hi);
+    S.pin[k] = 1;
+    return true;
+  }
+
+  // Right-click on a piece: where it may go.
+  function targets(st, u, res, p) {
+    withS(st, p); var out = []; if (!R) return out;
+    if (u.move === 'sp') {
+      var o = spOf(u.key), s = S.sp[o.i]; if (!s) return out;
+      for (var b = 0; b < R.n; b++) out.push({ id: 'sp:bay:' + b, label: 'Bay ' + (b + 1), current: b === s.bay });
+      out.push({ id: 'sp:centre', label: 'Centre it in the bay', current: s.lw == null });
+      if (S.sp.some(function (t) { return t !== s && t.bay === s.bay && Math.abs(t.vt + R.P - s.vb) < 1; }))
+        out.push({ id: 'sp:sepdn', label: 'Separate from the vertical below (give it its own shelf)' });
+      if (S.sp.some(function (t) { return t !== s && t.bay === s.bay && Math.abs(t.vb - (s.vt + R.P)) < 1; }))
+        out.push({ id: 'sp:sepup', label: 'Separate from the vertical above (give it its own shelf)' });
+      out.push({ id: 'sp:full', label: 'Full height (floor to top)' });
+      out.push({ id: 'sp:upper', label: 'Upper part — 950 mm under the top' });
+      out.push({ id: 'sp:lower', label: 'Lower part — floor up to 40% of the height' });
+      return out;
+    }
+    var e = R.L[u.key]; if (!e || u.move !== 'lv') return out;
+    for (var bb = 0; bb < R.n; bb++) R.segs[bb].forEach(function (seg) {
+      (seg.t === 'S' ? (e.kind === 'xblock' ? [] : ['L', 'R']) : [null]).forEach(function (side) {
+        var zk = bb + ':' + seg.i + ':' + (side || 'F'); if (e.kind === 'dshelf' && zk !== e.zk) return;
+        var z = R.Z[zk], rest = z ? z.lv.filter(function (x) { return x.key !== u.key; }) : [], used = e.h;
+        rest.forEach(function (x) { used += x.h; });
+        var full = used > seg.hi - seg.lo + 0.5, me = zk === e.zk ? z.lv.indexOf(e) : -1;
+        var segLab = seg.t === 'S' ? (side === 'L' ? ' · left of split' : ' · right of split') : (R.segs[bb].length > 1 ? (seg.lo < 1 ? ' · below split' : ' · above split') : '');
+        function nm(x) { return x.name.toLowerCase(); }
+        for (var k = 0; k <= rest.length; k++) {
+          var below = rest[k - 1], above = rest[k];
+          var lab = !below ? (above ? 'at the bottom, under ' + nm(above) : 'at the bottom') : !above ? 'at the top, over ' + nm(below) : 'between ' + nm(below) + ' and ' + nm(above);
+          out.push({ id: 'lv:' + bb + ':' + seg.i + ':' + (side || 'F') + ':' + k, label: 'Bay ' + (bb + 1) + segLab + ' · ' + lab + (full ? ' — no room' : ''), current: k === me, disabled: full });
+        }
+      });
+    });
+    return out;
+  }
+  function moveTo(st, u, id, res) {
+    withS(st); if (!R) return false;
+    var a = String(id || '').split(':');
+    if (a[0] === 'sp') {
+      var s = S.sp[spOf(u.key).i]; if (!s) return false;
+      if (a[1] === 'bay') { var b = +a[2]; if (s.bay === b) return false; s.bay = b; s.lw = null; return true; }
+      if (a[1] === 'centre') { if (s.lw == null) return false; s.lw = null; return true; }
+      if (a[1] === 'sepdn') { s.vb = Math.min(s.vt - SPLIT_MIN, s.vb + 150); return true; }
+      if (a[1] === 'sepup') { s.vt = Math.max(s.vb + SPLIT_MIN, s.vt - 150); return true; }
+      if (a[1] === 'full') { s.vb = 0; s.vt = R.IH; return true; }
+      if (a[1] === 'upper') { s.vt = R.IH; s.vb = R.IH - 950; return true; }
+      if (a[1] === 'lower') { s.vb = 0; s.vt = Math.round(R.IH * 0.4); return true; }
+      return false;
+    }
+    if (a[0] !== 'lv') return false;
+    var e = R.L[u.key]; if (!e) return false;
+    var bb = +a[1], seg = R.segs[bb][+a[2]], side = a[3] === 'F' ? null : a[3], k = +a[4];
+    if (!seg) return false;
+    var z = R.Z[bb + ':' + seg.i + ':' + a[3]], rest = z ? z.lv.filter(function (x) { return x.key !== u.key; }) : [], below = rest[k - 1];
+    S.col[u.key] = bb; S.side[u.key] = side; delete S.mz[u.key];
+    S.y[u.key] = below ? below.y + below.h / 2 + e.h / 2 : seg.lo + e.h / 2;
+    S.pin[u.key] = 1;
+    return true;
+  }
+
+  /* Typed values and choices in the move box. */
+  function fields(st, u, res) {
+    withS(st); if (!R || !u) return [];
+    if (u.move === 'sp') {
+      var s = S.sp[spOf(u.key).i]; if (!s) return [];
+      return [{ id: 'lw', label: 'Left width', value: s.lwNow, mm: true }, { id: 'lwc', label: 'Position', type: 'choice', value: s.lw == null ? 'c' : '', options: [['c', 'Centre']] }];
+    }
+    if (u.move === 'mp') {
+      var m = R.MP.filter(function (t) { return t.key === u.key; })[0]; if (!m) return [];
+      return [{ id: 'mpoff', label: 'From left', value: r1(m.off), mm: true }, { id: 'mpc', label: 'Position', type: 'choice', value: m.centre ? 'c' : '', options: [['c', 'Centre']] }];
+    }
+    if (u.move === 'wd') {
+      var b = +String(u.key).split(':')[1];
+      return [{ id: 'wc', label: 'Drawer', type: 'choice', value: String(S.wc[b] || 1), options: [['1', 'Single'], ['2', 'Double']] }];
+    }
+    var e = R.L[u.key]; if (!e) return [];
+    var out = [];
+    if (isDrw(e)) {
+      var pk = pkOf(e.key);
+      out.push({ id: 'h', label: 'Height', value: e.h, mm: true });
+      out.push({ id: 'pkl', label: 'Left packing', value: pk.l });
+      out.push({ id: 'pkr', label: 'Right packing', value: pk.r });
+    }
+    if (e.kind === 'shelf' && !e.z.side) out.push({ id: 'fx', label: 'Type', type: 'choice', value: e.fix ? '1' : '0', options: [['1', 'Fix'], ['0', 'Removable']] });
+    if (e.kind === 'xblock') {
+      out.push({ id: 'xn', label: 'Drawers', value: e.xn });
+      out.push({ id: 'xh', label: 'Each ht', value: e.xh, mm: true });
+      if ((PER() || [])[e.col] > 1) out.push({ id: 'xm', label: 'Drawer', type: 'choice', value: S.xm[e.key] === 'per' ? 'per' : 'full', options: [['full', 'Single'], ['per', 'Double']] });
+    }
+    return out;
+  }
+  /* where the selected piece stands — one line for the selection card */
+  function where(st, u) {
+    withS(st); if (!R || !u) return '';
+    if (u.move === 'sp') {
+      var s = S.sp[spOf(u.key).i]; if (!s) return '';
+      return 'Bay ' + (s.bay + 1) + ' \u00b7 ' + Math.round(s.vb) + '\u2013' + Math.round(s.vt) + ' mm \u00b7 left ' + r1(s.lwNow) + ' | right ' + r1(R.B[s.bay] - R.P - s.lwNow) + (s.lw == null ? ' (centre)' : '');
+    }
+    if (u.move === 'mp') {
+      var m = R.MP.filter(function (t) { return t.key === u.key; })[0]; if (!m) return '';
+      return 'Bay ' + (m.z.b + 1) + ' \u00b7 ' + Math.round(m.hi - m.lo) + ' high \u00b7 left gap ' + r1(m.off) + ' | right gap ' + r1(m.z.w - R.P - m.off) + (m.centre ? ' (centre)' : '');
+    }
+    if (u.move === 'wd') return 'Under the carcass';
+    var e = R.L[u.key]; if (!e) return '';
+    var z = e.z;
+    return 'Bay ' + (z.b + 1) + (z.side ? (z.side === 'L' ? ' \u00b7 left of split' : ' \u00b7 right of split') : '') + ' \u00b7 ' + r1(z.w) + ' wide \u00b7 ' +
+      Math.round(e.y - e.h / 2) + ' mm from the inside floor';
+  }
+  function setField(st, u, id, v) {
+    withS(st); if (!R) return false;
+    if (id === 'lw') { var s = S.sp[spOf(u.key).i]; if (!s) return false; s.lw = v > 0 ? v : null; return true; }
+    if (id === 'lwc') { var s2 = S.sp[spOf(u.key).i]; if (!s2) return false; s2.lw = null; return true; }
+    if (id === 'mpoff' || id === 'mpc') {
+      var m = R.MP.filter(function (t) { return t.key === u.key; })[0]; if (!m) return false;
+      if (id === 'mpc') { S.mp[m.i].off = null; return true; }
+      if (!(v >= 50 && v <= m.z.w - R.P - 50)) return 'Keep at least 50 mm each side: 50 to ' + Math.round(m.z.w - R.P - 50) + '.';
+      S.mp[m.i].off = v; return true;
+    }
+    if (id === 'wc') { var b = +String(u.key).split(':')[1]; S.wc[b] = +v === 2 ? 2 : 1; return true; }
+    var e = R.L[u.key]; if (!e) return false;
+    if (id === 'h') { if (!(v >= 100)) return 'A drawer needs at least 100 mm.'; S.h[u.key] = v; return true; }
+    if (id === 'pkl' || id === 'pkr') {
+      if (!(v >= 0 && v <= 3)) return 'Packing: 0 to 3 on each side.';
+      var c = pkOf(u.key); c[id === 'pkl' ? 'l' : 'r'] = Math.round(v); S.pk[u.key] = c; return true;
+    }
+    if (id === 'fx') { S.fx[u.key] = +v ? 1 : 0; return true; }
+    if (id === 'xn') { if (!(v >= 1 && v <= 6)) return '1 to 6 drawers.'; S.xn[u.key] = Math.round(v); return true; }
+    if (id === 'xh') { if (!(v >= 100 && v <= 600)) return 'Drawer height 100 to 600.'; S.xh[u.key] = v; return true; }
+    if (id === 'xm') { S.xm[u.key] = v === 'per' ? 'per' : 'full'; return true; }
+    return false;
+  }
+
+  /* ── add and remove pieces ───────────────────────────────────────── */
+  var PRE = { xb: 'nXb', bd: 'nBd', sd: 'sRows', hs: 'nHs', lk: 'nLk' };
+  var FLD = ['y', 'col', 'side', 'pin', 'h', 'fx', 'xn', 'xh', 'xm', 'mz', 'pk'];
+  function count(pre) { return pre === 'sh' ? S.shN : cnt(PRE[pre]); }
+  function setCount(pre, v) { if (pre === 'sh') S.shN = v; else S.cnt[PRE[pre]] = v; }
+  // take piece `key` out: the ones after it move down one number, so every other piece keeps its place
+  function removePiece(k) {
+    var a = k.split(':'), pre = a[0], ix = +a[1], c = count(pre);
+    for (var i = ix; i < c - 1; i++) {
+      var x = pre + ':' + i, y = pre + ':' + (i + 1);
+      FLD.forEach(function (f) { if (S[f][y] !== undefined) S[f][x] = S[f][y]; else delete S[f][x]; });
+    }
+    var last = pre + ':' + (c - 1);
+    FLD.forEach(function (f) { delete S[f][last]; });
+    setCount(pre, c - 1);
+  }
+  function remove(st, u, p) {
+    withS(st, p); if (!R || !u) return false;
+    var k = String(u.key), pre = k.split(':')[0];
+    if (u.move === 'sp') { S.sp.splice(spOf(k).i, 1); S.cnt.nSp = S.sp.length; if (!S.sp.length) S.zeroHs = true; return true; }
+    if (u.move === 'mp') { S.mp.splice(+k.split(':')[1], 1); return true; }
+    if (pre === 'ds') { S.noDs[k] = 1; return true; }
+    if (pre === 'sh' || PRE[pre]) { removePiece(k); return true; }
+    return false;
+  }
+  // Right-click on an empty space: what can be added there.
+  function addMenu(st, zk, pt, res, p) {
+    withS(st, p); if (!R) return null;
+    var z = R.Z[zk]; if (!z) return null;
+    var y = cl(pt.y - R.y0, z.seg.lo, z.seg.hi), x = pt.x + R.W / 2;
+    var where = 'Bay ' + (z.b + 1) + (z.side ? (z.side === 'L' ? ' · left of ' : ' · right of ') + (z.mp ? 'small partition' : 'split') : '');
+    var list = [{ id: 'bd', label: 'Add a big drawer here' }, { id: 'sd', label: 'Add a small drawer row here' }];
+    if (z.side) list.push({ id: 'hs', label: 'Add a half shelf here' });
+    else { list.push({ id: 'shf', label: 'Add a fix shelf here (full depth)' }); list.push({ id: 'shr', label: 'Add a removable shelf here (pushed back ' + (+res._push || 20) + ')' }); }
+    if (!z.mp) {
+      var below = z.lv.filter(function (q2) { return q2.y + q2.h / 2 <= y + 0.5; }).sort(function (a, c) { return c.y - a.y; })[0];
+      var above = z.lv.filter(function (q2) { return q2.y - q2.h / 2 >= y - 0.5; }).sort(function (a, c) { return a.y - c.y; })[0];
+      list.push({ id: 'mp', label: 'Add a small partition here (between ' + (below ? below.name.toLowerCase() : 'the floor') + ' and ' + (above ? above.name.toLowerCase() : 'the top') + ')' });
+    }
+    if (!z.side && !R.slide) list.push({ id: 'xb', label: 'Add outer drawers here (front in the door line)' });
+    list.push({ id: 'lk', label: 'Add a locker here' });
+    if (!z.side) list.push({ id: 'sp', label: 'Add a vertical partition here (this space, floor to top of it)' });
+    list.forEach(function (o) { o.id = 'add~' + o.id + '~' + zk + '~' + r1(x) + '~' + r1(y); });
+    return { title: where + ' · ' + Math.round(y) + ' mm up', list: list };
+  }
+  function add(st, id, p) {
+    withS(st, p); if (!R) return false;
+    var a = String(id).split('~'), what = a[1], zk = a[2], x = +a[3], y = +a[4], z = R.Z[zk];
+    if (!z || a[0] !== 'add') return false;
+    var P = R.P;
+    function put(pre, h) {
+      var k = pre + ':' + count(pre);
+      S.col[k] = z.b; S.side[k] = z.side; S.y[k] = cl(y, z.seg.lo + h / 2, z.seg.hi - h / 2); S.pin[k] = 1;
+      if (z.mp) S.mz[k] = { id: z.mp, s: z.side }; else delete S.mz[k];
+      setCount(pre, count(pre) + 1);
+      return k;
+    }
+    var I2 = p || {};
+    if (what === 'bd') put('bd', I2.bdH || 200);
+    else if (what === 'sd') put('sd', I2.sHt || 150);
+    else if (what === 'hs') put('hs', P);
+    else if (what === 'shf') S.fx[put('sh', P)] = 1;
+    else if (what === 'shr') S.fx[put('sh', P)] = 0;
+    else if (what === 'xb') put('xb', (I2.xN || 1) * (I2.xH || 200) + 2 * P);
+    else if (what === 'lk') put('lk', (I2.lkH || 400) + 2 * P);
+    else if (what === 'mp') {
+      var below = z.lv.filter(function (q2) { return q2.y + q2.h / 2 <= y + 0.5; }).sort(function (a2, c) { return c.y - a2.y; })[0];
+      var off = cl(x - z.x - P / 2, 50, z.w - P - 50), mid = (z.w - P) / 2;
+      S.mp.push({ on: below ? below.key : null, zk: zk, off: Math.abs(off - mid) < 40 ? null : Math.round(off) });
+    } else if (what === 'sp') {
+      if (!S.sp) S.sp = [];
+      S.sp.push({ bay: z.b, vb: z.seg.lo, vt: z.seg.hi, lw: null }); S.cnt.nSp = S.sp.length;
+    } else return false;
+    return true;
+  }
+
+  // Bay tag arrows: swap two neighbouring bays — widths, doors and everything inside move together.
+  function action(st, id, p) {
+    withS(st, p); if (!R) return false;
+    var a = String(id).split(':');
+    if (a[0] !== 'swap') return false;
+    var x = +a[1], y = +a[2], n = R.n; if (y < 0 || y >= n) return false;
+    var ra = RAT().slice(), pe = PER() ? PER().slice() : null, t;
+    t = ra[x]; ra[x] = ra[y]; ra[y] = t; if (pe) { t = pe[x]; pe[x] = pe[y]; pe[y] = t; }
+    S.ratio = ra; S.per = pe;
+    var bIn = [p && p.b1 || 0, p && p.b2 || 0];
+    if (bIn.slice(0, n - 1).some(function (v) { return v > 0; })) {
+      var Bn = R.B.slice(); t = Bn[x]; Bn[x] = Bn[y]; Bn[y] = t;
+      if (n > 1) S.cnt.b1 = Math.round(Bn[0]); if (n > 2) S.cnt.b2 = Math.round(Bn[1]);
+    }
+    if (S.wc) { t = S.wc[x]; S.wc[x] = S.wc[y]; S.wc[y] = t; }
+    function sw(v) { return v === x ? y : v === y ? x : v; }
+    Object.keys(S.col).forEach(function (k) { S.col[k] = sw(S.col[k]); });
+    (S.sp || []).forEach(function (s) { s.bay = sw(s.bay); });
+    S.mp.forEach(function (m) { if (m.zk) { var q2 = m.zk.split(':'); q2[0] = String(sw(+q2[0])); m.zk = q2.join(':'); } });
+    return true;
+  }
+
+  /* Counts typed in the inputs: the 3D follows. Fix / removable shelf counts add or
+     take away shelves of that type (the highest-numbered goes first). */
+  function onInputChange(st, k, after, before) {
+    S = st;
+    if (COUNTS.indexOf(k) >= 0 && st.cnt[k] != null) {
+      var mine = st.cnt[k] === after; delete st.cnt[k];
+      if (mine) return;                       // our own write-back arriving
+    }
+    if (k === 'nHs' && after > 0) st.wantSp = true;
+    if (k === 'nSp') { st.wantSp = false; if (after === 0) st.zeroHs = true; }
+    if (k === 'nHs' && after === 0) st.zeroHs = false;
+    if ((k === 'nFx' || k === 'nRm') && st._R && st.shN != null) {
+      var fix = k === 'nFx' ? 1 : 0, L = st._R.L;
+      function have() {
+        return Object.keys(L).filter(function (kk) { var e = L[kk]; return e.kind === 'shelf' && !(e.z && e.z.side) && kk.indexOf('sh:') === 0 && !!st.fx[kk] === !!fix; })
+          .sort(function (a, b) { return +a.slice(3) - +b.slice(3); });
+      }
+      var hv = have();
+      if (after > hv.length) for (var i = hv.length; i < after; i++) { st.fx['sh:' + st.shN] = fix; st.shN++; }
+      else if (after < hv.length) {
+        var drop = hv.slice(after).reverse();
+        drop.forEach(function (kk) { removePiece(kk); });
+      }
+    }
+  }
+
+  function snapshot(st) { var o = {}; Object.keys(st).forEach(function (k) { if (k !== '_R') o[k] = st[k]; }); return JSON.stringify(o); }
+  function restore(st, txt) {
+    var o = JSON.parse(txt); Object.keys(st).forEach(function (k) { if (k !== '_R') delete st[k]; });
+    Object.keys(o).forEach(function (k) { st[k] = o[k]; });
+  }
+
+  var DEF = {
+    label: 'Wardrobe',
+    category: 'wardrobes',
+    version: VERSION,
+    inputs: INPUTS,
+    syncs: true,
+    controls: [
+      { id: 'dopen', type: 'range', min: 0, max: 100, val: 0, label: 'Door open' },
+      { id: 'door', type: 'select', val: 'closed', label: 'Sliding doors', slideOnly: true,
+        options: [['closed', 'Closed'], ['0', 'Open door 1'], ['1', 'Open door 2'], ['2', 'Open door 3']] },
+      { id: 'draw', type: 'range', min: 0, max: 100, val: 0, label: 'Drawers out' },
+      { id: 'op', type: 'range', min: 5, max: 100, val: 34, label: 'Door opacity' }
+    ],
+    newState: fresh,
+    solve: function (p, st) { var r = solve(p, st); r._push = p.push; return r; },
+    targets: targets, moveTo: moveTo, drag: drag,
+    fields: fields, setField: setField, where: where,
+    remove: remove, addMenu: addMenu, add: add, action: action,
+    onInputChange: onInputChange,
+    snapshot: snapshot, restore: restore,
+    setGrid: function (st, g) { if (!g) return false; st.grid = { nc: Math.max(1, Math.min(8, g.nc | 0)), nr: Math.max(1, Math.min(8, g.nr | 0)), w: (g.w || []).slice(0, 8), h: (g.h || []).slice(0, 8), vm: g.vm || {}, hm: g.hm || {} }; return true; },
+    labels: LBL, hidden: HID, cfg: CFG,
+    controlsFor: function (variant) {
+      var c = CFG[String(variant || '').toLowerCase()] || CFG['3dw'], sl = c.doors.type === 'slide';
+      return DEF.controls.filter(function (o) { return sl ? o.id !== 'dopen' : !o.slideOnly; }).map(function (o) {
+        if (o.id !== 'door') return o;
+        var r = {}; for (var k in o) r[k] = o[k];
+        r.options = o.options.slice(0, c.doors.n + 1); return r;
+      });
+    }
+  };
+  window.ASM3D.register('wdg', DEF);
+})();

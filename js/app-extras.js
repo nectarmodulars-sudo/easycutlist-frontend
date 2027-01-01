@@ -69,19 +69,44 @@ function openExportOrder(){
   renderOrderPreview();
 }
 
-function calcEdgeBanding(sheets){
-  // Returns [{material, metres, orderMetres}] — all 4 edges per panel, +10% for wastage
-  const ebMm = {};
+/* Edge band per material, split by band thickness (13 Dec).
+   A panel with edge band set (L R T B) counts only its banded edges, each under its own
+   thickness: L and R run along the panel's H, T and B along its W. A panel with no band set
+   counts all 4 edges, as before, under '' (thickness not set).
+   Returns { material: { mm: total, thk: { '0.8': mm, '2': mm, '': mm } } }. */
+function ebSplit(sheets){
+  const out = {};
   for(const s of sheets){
     const mat = s.material;
-    if(!ebMm[mat]) ebMm[mat]=0;
-    for(const p of s.placed) ebMm[mat] += 2*(p.pw + p.ph);
+    if(!out[mat]) out[mat] = { mm:0, thk:{} };
+    const o = out[mat], rows = (typeof panelRows!=='undefined' ? panelRows : []).filter(pr => pr.material === mat);
+    const add = (k, mm) => { if(mm > 0){ o.thk[k] = (o.thk[k]||0) + mm; o.mm += mm; } };
+    for(const p of s.placed){
+      const m = rows[p.piece.colorIdx] || null, b = m && m.band;
+      if(b && (+b.l || +b.r || +b.t || +b.b)){
+        const W = +m.l || p.pw, H = +m.w || p.ph;            // entered sizes (l = width, w = height)
+        [['l',H],['r',H],['t',W],['b',W]].forEach(([e,len]) => { const t = +b[e] || 0; if(t > 0) add(String(t), len); });
+      } else add('', 2*(p.pw + p.ph));
+    }
   }
-  return Object.entries(ebMm).map(([mat,mm])=>({
-    material:    mat,
-    metres:      +(mm/1000).toFixed(2),
-    orderMetres: +(mm/1000*1.10).toFixed(2), // +10% wastage
-  }));
+  return out;
+}
+function ebThkKeys(o){ return Object.keys(o.thk).sort((a,b) => (a===''?1e9:+a) - (b===''?1e9:+b)); }
+function calcEdgeBanding(sheets){
+  // Returns [{material, metres, orderMetres}] — +10% for wastage; one row per band thickness when set
+  const rows = [];
+  Object.entries(ebSplit(sheets)).forEach(([mat,o]) => {
+    const ks = ebThkKeys(o);
+    ks.forEach(k => {
+      const mm = o.thk[k];
+      rows.push({
+        material:    k === '' ? (ks.length > 1 ? mat + ' · thickness not set' : mat) : mat + ' · ' + k + ' mm',
+        metres:      +(mm/1000).toFixed(2),
+        orderMetres: +(mm/1000*1.10).toFixed(2), // +10% wastage
+      });
+    });
+  });
+  return rows;
 }
 
 // ══ LABEL EXPORT ══
@@ -103,9 +128,41 @@ function openLabelExport(){
     const s=document.getElementById(id), v=document.getElementById(id+'-val');
     if(s&&v){ v.textContent=s.value+'px'; s.oninput=()=>v.textContent=s.value+'px'; }
   });
+  // Company name + layout (remembered)
+  const coEl=document.getElementById('lbl-company-name');
+  if(coEl && !coEl.value){ let v=''; try{ v=localStorage.getItem('ecl_lbl_company')||''; }catch(e){} coEl.value = v || profile.biz || ''; }
+  const lay=document.getElementById('lbl-layout');
+  if(lay){ try{ lay.value = localStorage.getItem('ecl_lbl_layout')==='detailed' ? 'detailed' : 'compact'; }catch(e){} }
+  // Auto-fit checkbox (remembered)
+  const af=document.getElementById('lbl-autofit');
+  if(af){ try{ af.checked = localStorage.getItem('ecl_lbl_autofit')==='1'; }catch(e){} _lblAutofitToggle(); }
+  // QR to locate the part in the 3D: only for panels exported from the Cutlist Builder
+  const qr=document.getElementById('lbl-qr');
+  if(qr){ const n=panelRows.filter(r=>r.loc).length; let off=false; try{ off=localStorage.getItem('ecl_lbl_qr')==='0'; }catch(e){}
+    qr.disabled=!n; qr.checked=!!n&&!off; const h=document.getElementById('lbl-qr-note'); if(h) h.textContent=n?'Carpenter scans it: the 3D opens with this part in blue. Best on 24L or bigger.':'Needs Cutlist Builder: use Export Optimizer there, then optimize.'; }
+  // Drill mark: which face to drill and the panel's machine file (Cutlist Builder with Drilling on)
+  const dm=document.getElementById('lbl-drill');
+  if(dm){ const n=panelRows.some(r=>r.drill); dm.closest('label').style.display=n?'flex':'none'; let off=false; try{ off=localStorage.getItem('ecl_lbl_drill')==='0'; }catch(e){} dm.checked=n&&!off; }
   document.getElementById('label-modal').style.display='flex';
 }
+// Auto-fit ON → font sliders disabled (text shrinks itself). OFF → sliders active.
+function _lblAutofitToggle(){
+  const on=!!document.getElementById('lbl-autofit')?.checked;
+  try{ localStorage.setItem('ecl_lbl_autofit', on?'1':'0'); }catch(e){}
+  document.querySelectorAll('#label-modal .lbl-font-ctl').forEach(r=>{
+    r.style.opacity = on ? '.45' : '';
+    r.title = on ? 'Turn off Auto-fit to adjust manually' : '';
+    r.querySelectorAll('input').forEach(i=>i.disabled=on);
+  });
+}
 function closeLabelExport(){document.getElementById('label-modal').style.display='none';}
+// Detailed layout needs a big sticker: move off the small sheets (12L and up hold it all).
+function _lblLayoutChange(){
+  const lay=document.getElementById('lbl-layout')?.value||'compact';
+  try{ localStorage.setItem('ecl_lbl_layout', lay); }catch(e){}
+  const fmt=document.getElementById('lbl-format');
+  if(lay==='detailed' && fmt && ['08LA','21L','24L','30L','48L'].includes(fmt.value)) fmt.value='08L';
+}
 
 // ══ NovaJet MPL label sheet geometry (official TechNova spec, A4 210×297mm) ══
 // top/side = margin to first label edge; vPitch/hPitch = label + gap (centre-to-centre pitch)
@@ -120,13 +177,18 @@ const NOVAJET_FORMATS = {
   '48L':  { name:'48L',  w:48,   h:24,   top:5.0,  side:4.5,  vPitch:24.0, hPitch:51.0,  across:4, down:12 }
 };
 
-function doExportLabels(){
+async function doExportLabels(){
+  const showQR   = !!document.getElementById('lbl-qr')?.checked && !document.getElementById('lbl-qr')?.disabled && !!window.ECLLocate && typeof qrcode==='function';
+  const dmEl = document.getElementById('lbl-drill'), showDrill = !!dmEl && dmEl.checked && panelRows.some(r=>r.drill);
+  if(dmEl && panelRows.some(r=>r.drill)){ try{ localStorage.setItem('ecl_lbl_drill', dmEl.checked?'1':'0'); }catch(e){} }
+  try{ const q=document.getElementById('lbl-qr'); if(q&&!q.disabled) localStorage.setItem('ecl_lbl_qr', q.checked?'1':'0'); }catch(e){}
   const fmtKey   = document.getElementById('lbl-format')?.value || '08LA';
   const F        = NOVAJET_FORMATS[fmtKey] || NOVAJET_FORMATS['08LA'];
   const perPage  = F.across * F.down;
   const offX     = parseFloat(document.getElementById('lbl-offx')?.value) || 0;
   const offY     = parseFloat(document.getElementById('lbl-offy')?.value) || 0;
   const guides   = document.getElementById('lbl-guides')?.checked;
+  const autofit  = !!document.getElementById('lbl-autofit')?.checked || showQR;      // with a QR the text has less room: it shrinks only if it does not fit
   const fs       = +document.getElementById('lbl-fontsize').value;
   // Per-field sizes (fall back to sensible ratios of the base font)
   const gv = (id, def) => { const el = document.getElementById(id); const v = el ? +el.value : NaN; return isNaN(v) ? def : v; };
@@ -143,6 +205,13 @@ function doExportLabels(){
   const showCust    = document.getElementById('lbl-customer').checked;
   const matFilter   = document.getElementById('lbl-matfilter').value;
   const customer = (document.getElementById('lbl-customer-name')?.value.trim()) || _resultClientName || '';
+  const detailed    = (document.getElementById('lbl-layout')?.value||'compact')==='detailed';
+  const showCompany = document.getElementById('lbl-company')?.checked !== false;
+  const showRoom    = document.getElementById('lbl-room')?.checked !== false;
+  const showItem    = document.getElementById('lbl-item')?.checked !== false;
+  const showUnit    = !!document.getElementById('lbl-unit')?.checked;
+  const company  = (document.getElementById('lbl-company-name')?.value.trim()) || '';
+  try{ if(company) localStorage.setItem('ecl_lbl_company', company); }catch(e){}
 
   // Build a global panel counter for Sr.No
   let globalIdx = 0;
@@ -162,7 +231,9 @@ function doExportLabels(){
       // Global Sr.No = index in full panelRows array
       const globalPanelIdx = panelMatch ? panelRows.indexOf(panelMatch) : -1;
       const baseSr = globalPanelIdx >= 0 ? globalPanelIdx + 1 : p.piece.colorIdx + 1;
-      const srDisplay = p.piece.instance > 1 ? `${baseSr}-${p.piece.instance}` : `${baseSr}`;
+      // Qty > 1 → every piece numbered: 8-1, 8-2, 8-3 …
+      const multi = (panelMatch && +panelMatch.qty > 1) || p.piece.instance > 1;
+      const srDisplay = multi ? `${baseSr}-${p.piece.instance||1}` : `${baseSr}`;
 
       // Show original W×H from panel input, converted to the selected unit.
       const dispW = _xd(panelMatch ? panelMatch.l : p.pw);
@@ -178,11 +249,30 @@ function doExportLabels(){
         material: sheet.material,
         sheet:    `Sheet ${matSheetIdx} of ${matSheets.length}`,
         customer,
+        room:     panelMatch ? (panelMatch.room || '') : '',
+        item:     panelMatch ? (panelMatch.item || '') : '',
+        unit:     panelMatch ? (panelMatch.unit || '') : '',
+        loc:      panelMatch && panelMatch.loc ? panelMatch.loc : '',
+        drill:    showDrill && panelMatch && panelMatch.drill ? panelMatch.drill.find(d=>d.p.indexOf(p.piece.instance||1)>=0) || null : null,
+        piece:    p.piece.instance || 1,
       });
     });
   });
 
   if(!stickers.length){alert('No panels to export.');return;}
+
+  // the window opens now (a browser blocks it after waiting); the items the QRs point to must be on the server first
+  const win=window.open('','_blank');
+  if(!win){alert('Allow pop-ups for this site to print the stickers.');return;}
+  if(showQR){
+    win.document.write('<p style="font:15px Arial;padding:24px">Preparing QR codes…</p>');
+    const bad = await ECLLocate.flush([...new Set(stickers.filter(s=>s.loc).map(s=>s.loc.split('.')[0]))]);
+    if(Object.keys(bad).length){
+      stickers.forEach(s=>{ if(s.loc && bad[s.loc.split('.')[0]]) s.loc=''; });
+      alert('These stickers print without a QR: the 3D could not be saved ('+Object.values(bad)[0]+'). Check the internet and try again to get the QR.');
+    }
+    win.document.open();
+  }
 
   // Sort: material alphabetically, then Sr.No numerically
   stickers.sort((a,b)=>{
@@ -201,6 +291,18 @@ function doExportLabels(){
   const f = n => Math.max(4, +(+n).toFixed(1));
   const padMm = F.h >= 44 ? 3 : (F.h >= 30 ? 2 : 1.2);
 
+  // QR beside the text: as big as the sticker allows (15 mm is the least a phone reads well)
+  const qrMm = Math.max(15, Math.min(F.h - 2*padMm - (F.h>=34?4:0), F.h>=60 ? 26 : F.h>=40 ? 22 : 19));
+  const withQR = (s, inner, centre) => {
+    if(!showQR || !s.loc) return inner;
+    const u = ECLLocate.url(s.loc, s.piece);
+    return `<div style="display:flex;gap:1.5mm;height:100%;align-items:stretch"><div data-col="1" style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;${centre?'justify-content:center;':''}">${inner}</div>` +
+      `<div style="flex:none;width:${qrMm}mm;display:flex;flex-direction:column;justify-content:center"><a href="${esc(u)}" target="_blank">${ECLLocate.svg(u, qrMm)}</a>${F.h>=34?'<div style="font:700 2.2mm Arial;color:#000;text-align:center;margin-top:0.6mm;white-space:nowrap">Scan to locate</div>':''}</div></div>`;
+  };
+
+  // drill mark: black box = the face to drill, beside it the panel's machine file
+  const drillLine = s => s.drill ? `<div data-pri="2" style="display:flex;align-items:center;gap:1.2mm;margin-top:0.8mm;white-space:nowrap;overflow:hidden"><span style="font-size:${f(fsRemark*0.85)}px;font-weight:900;background:#000;color:#fff;padding:0.3mm 1.4mm;border-radius:0.8mm;-webkit-print-color-adjust:exact;print-color-adjust:exact">DRILL ${s.drill.f==='AB'?'A + B':'A'}</span><span style="font-size:${f(fsRemark*0.85)}px;font-weight:700;color:#000">CNC ${esc(s.drill.c)}</span></div>` : '';
+
   let pages='';
   for(let i=0;i<stickers.length;i+=perPage){
     const batch=stickers.slice(i,i+perPage);
@@ -218,10 +320,36 @@ function doExportLabels(){
                   (guides ? 'outline:0.2mm dashed #bbb;' : '');
       if(!s) return `<div style="${box}"></div>`;
 
+      if(detailed){
+        // Detailed (customer) layout. data-pri = order Auto-fit hides lines in when shrinking is not enough (highest first).
+        const one = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        let h='';
+        if(showCompany&&company) h+=`<div data-pri="6" style="font-size:${f(fs)}px;font-weight:700;color:#000;letter-spacing:.02em;${one}padding-bottom:0.8mm;margin-bottom:1mm;border-bottom:0.25mm solid #999">${esc(company.toUpperCase())} — PANEL LABEL</div>`;
+        if(showSrNo||showMat){
+          h+=`<div style="display:flex;justify-content:space-between;align-items:center;gap:2mm">`;
+          h+= showSrNo&&s.srNo ? `<div style="font-size:${f(fsSr)}px;font-weight:900;color:#000;line-height:1.1;white-space:nowrap">#${esc(s.srNo)}</div>` : `<div></div>`;
+          h+= showMat ? `<div style="font-size:${f(fsMat)}px;font-weight:700;color:#000;background:#eee;border-radius:3mm;padding:0.3mm 2mm;max-width:55%;${one}">${esc(s.material)}</div>` : '';
+          h+=`</div>`;
+        }
+        const ri=[showRoom&&s.room, showItem&&s.item].filter(Boolean).join(' — ');
+        // big stickers: room — item may wrap to 2 lines; small ones stay on 1 line with …
+        const riWrap = F.h >= 60 ? 'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;' : one;
+        if(ri) h+=`<div data-pri="3" ${F.h>=60?'data-clamp="1" ':''}style="font-size:${f(fs*1.05)}px;font-weight:800;color:#000;text-transform:uppercase;line-height:1.2;margin-top:0.6mm;${riWrap}">${esc(ri)}</div>`;
+        if(showUnit&&s.unit) h+=`<div data-pri="7" style="font-size:${f(fs*0.85)}px;color:#444;line-height:1.2;${one}">Unit: ${esc(s.unit)}</div>`;
+        if(showSize) h+=`<div style="font-size:${f(fsDim)}px;font-weight:700;color:#000;line-height:1.2;margin-top:0.8mm">${esc(s.size)} <span style="font-size:${f(fsDim*0.7)}px;font-weight:600">${_xsuf()}</span></div>`;
+        if(showComponent&&s.component) h+=`<div data-pri="1" style="font-size:${f(fsRemark)}px;color:#000;line-height:1.25;${one}">${esc(s.component)}</div>`;
+        h+=drillLine(s);
+        if(showRemark&&s.remark) h+=`<div data-pri="5" style="font-size:${f(fsRemark*0.85)}px;color:#333;line-height:1.25;${one}">${esc(s.remark)}</div>`;
+        const fl = showCust&&customer ? `Project: ${esc(customer)}` : '', fr = showSheet ? esc(s.sheet) : '';
+        if(fl||fr) h+=`<div data-pri="4" style="margin-top:auto;padding-top:0.8mm;border-top:0.2mm solid #bbb;display:flex;justify-content:space-between;gap:2mm;font-size:${f(fs*0.85)}px;color:#000;line-height:1.15;white-space:nowrap"><span style="overflow:hidden;text-overflow:ellipsis">${fl}</span><span>${fr}</span></div>`;
+        const dbox = box.replace('justify-content:center;','');
+        return `<div class="lbl" style="${dbox}">${withQR(s,h,false)}</div>`;
+      }
+
       let html='';
       // Row 1: Sr.No (large, left) + Material (right)
       html+=`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:2mm">`;
-      html+= showSrNo&&s.srNo ? `<div style="font-size:${f(fsSr)}px;font-weight:900;color:#000;font-family:Arial;line-height:1.1">#${esc(s.srNo)}</div>` : `<div></div>`;
+      html+= showSrNo&&s.srNo ? `<div style="font-size:${f(fsSr)}px;font-weight:900;color:#000;font-family:Arial;line-height:1.1;white-space:nowrap">#${esc(s.srNo)}</div>` : `<div></div>`;
       html+= showMat ? `<div style="font-size:${f(fsMat)}px;font-weight:900;color:#000;font-family:Arial;text-align:right;max-width:55%;line-height:1.1;word-break:break-word">${esc(s.material)}</div>` : '';
       html+=`</div>`;
 
@@ -230,6 +358,8 @@ function doExportLabels(){
 
       // Row 2b: Component
       if(showComponent&&s.component) html+=`<div style="font-size:${f(fsRemark)}px;font-weight:900;color:#000;line-height:1.2;margin-top:0.8mm;overflow:hidden">${esc(s.component)}</div>`;
+
+      html+=drillLine(s);
 
       // Row 3: Remark
       if(showRemark&&s.remark) html+=`<div style="font-size:${f(fsRemark)}px;font-weight:700;color:#000;line-height:1.2;margin-top:0.8mm;overflow:hidden">${esc(s.remark)}</div>`;
@@ -242,13 +372,12 @@ function doExportLabels(){
         html+=`</div>`;
       }
 
-      return `<div style="${box}">${html}</div>`;
+      return `<div class="lbl" style="${box}">${withQR(s,html,F.h>=60)}</div>`;
     }).join('');
 
     pages+=`<div class="sheet" style="position:relative;width:210mm;height:297mm;page-break-after:always;overflow:hidden">${cells}</div>`;
   }
 
-  const win=window.open('','_blank');
   win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
   <title>Panel Labels — ${F.name} — EasyCutList</title>
   <style>
@@ -269,7 +398,47 @@ function doExportLabels(){
     <span style="font-size:11px;color:#c00;font-weight:700">Important: set Margins = None and Scale = 100% (turn OFF "Fit to page"), uncheck Headers &amp; Footers.</span>
     <span style="font-size:11px;color:#666">Tip: print on plain paper first and hold it against a label sheet to check alignment.</span>
   </div>
-  ${pages}</body></html>`);
+  ${pages}${autofit?`
+  <script>
+  (function(){
+    // Auto-fit: shrink every font in a sticker until nothing overflows (min 35% of slider size).
+    // Measured by where the lines stand, not by scrollHeight: Arial Black (the big number) is taller than its line
+    // and always looked "too big", so every sticker shrank to the minimum (23 Dec). The QR is not text: left out.
+    function over(b){
+      var c=b.querySelector('[data-col]')||b, cs=getComputedStyle(c), r=c.getBoundingClientRect();
+      var room=r.height-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom), top=1e9, bot=-1e9, k=c.children;
+      for(var i=0;i<k.length;i++){ k[i].style.flexShrink='0'; var q=k[i].getBoundingClientRect(); if(!q.height) continue; top=Math.min(top,q.top); bot=Math.max(bot,q.bottom); }
+      if(bot-top>room+1) return true;
+      var els=c.querySelectorAll('*');
+      for(i=0;i<els.length;i++){var e=els[i]; if(e.dataset.clamp) continue;
+        if(e.clientWidth && e.scrollWidth>e.clientWidth+1 && getComputedStyle(e).textOverflow!=='ellipsis') return true;}
+      return false;
+    }
+    function shrink(b,els,min){
+      els.forEach(function(e){ e.style.fontSize=e.dataset.fs+'px'; });
+      for(var k=1; k>=min && over(b); k-=0.05){
+        els.forEach(function(e){ e.style.fontSize=(e.dataset.fs*k).toFixed(2)+'px'; });
+      }
+    }
+    function fit(){
+      document.querySelectorAll('.lbl').forEach(function(b){
+        var els=[].slice.call(b.querySelectorAll('[style*="font-size"]'));
+        els.forEach(function(e){ if(!e.dataset.fs) e.dataset.fs=parseFloat(e.style.fontSize);
+          if(e.dataset.pri){ if(e.dataset.disp==null) e.dataset.disp=e.style.display||''; e.style.display=e.dataset.disp; } });
+        // Detailed stickers: keep text readable (≥70%) and hide the least important lines instead.
+        var drop=[].slice.call(b.querySelectorAll('[data-pri]')).sort(function(x,y){ return y.dataset.pri-x.dataset.pri; });
+        if(drop.length){
+          shrink(b,els,0.7);
+          while(over(b) && drop.length){ drop.shift().style.display='none'; shrink(b,els,0.7); }
+          if(over(b)) shrink(b,els,0.35);
+        } else shrink(b,els,0.35);
+      });
+    }
+    if(document.fonts&&document.fonts.ready) document.fonts.ready.then(fit); else fit();
+    window.addEventListener('load',fit);
+    window.addEventListener('beforeprint',fit);
+  })();
+  </script>`:''}</body></html>`);
   win.document.close();
 }
 
@@ -295,7 +464,13 @@ function updateInnerLamTotal(){
     total += sheets * sides;
   }
   const el=document.getElementById('il-total-cell');
-  if(el) el.textContent = total > 0 ? total+' sheets' : '—';
+  if(el) el.textContent = total > 0 ? total : '—';
+  // per-material qty + highlight the picked option
+  document.querySelectorAll('.mat-tbl td[data-ilmat]').forEach(td=>{
+    const m=td.getAttribute('data-ilmat'), v=window._innerLam?.[m];
+    const side = v===0||v===2 ? v : 1;
+    td.textContent = (+td.dataset.sheets * side) || '—';
+  });
 }
 
 function closeExportOrder(){
@@ -515,10 +690,10 @@ function doExportOrderExcel(){
   // ── Resizable sidebar ──
   const handle=document.getElementById('resize-handle');
   let dragging=false,startX=0,startW=0;
-  const MIN_W=200,MAX_W=520;
+  const MIN_W=200,MAX_W=760;
   handle.addEventListener('mousedown',e=>{
     dragging=true;startX=e.clientX;
-    startW=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w')||'280');
+    startW=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w')||'520');
     handle.classList.add('dragging');
     document.body.style.cursor='col-resize';
     document.body.style.userSelect='none';
@@ -528,14 +703,14 @@ function doExportOrderExcel(){
     if(!dragging)return;
     const newW=Math.min(MAX_W,Math.max(MIN_W,startW+e.clientX-startX));
     document.documentElement.style.setProperty('--sidebar-w',newW+'px');
-    localStorage.setItem('ecl_sidebar_w',newW);
+    localStorage.setItem('ecl_sidebar_w2',newW);
   });
   document.addEventListener('mouseup',()=>{
     if(!dragging)return;
     dragging=false;handle.classList.remove('dragging');
     document.body.style.cursor='';document.body.style.userSelect='';
   });
-  const savedW=localStorage.getItem('ecl_sidebar_w');
+  const savedW=localStorage.getItem('ecl_sidebar_w2');  // new key: old saved widths (≤280) were too narrow for the grid
   if(savedW) document.documentElement.style.setProperty('--sidebar-w',savedW+'px');
 
   // ── Keep API warm + fetch plan/flags ──

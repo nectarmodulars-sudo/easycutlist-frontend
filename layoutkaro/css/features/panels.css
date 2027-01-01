@@ -1,0 +1,14 @@
+/* LayoutKaro · Unit editor · Panels tab (js/features/editor/editor-panels.js) */
+.xp{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+#xpSvg{flex:999 1 420px;min-width:0;max-height:min(60vh,560px);background:#1c1b20;border-radius:10px;touch-action:none;user-select:none}
+.xp-out{fill:#2a282e;stroke:#8f8678;stroke-width:3}
+.xp-in{fill:#3a3730}
+.xp-auto{fill:#8a8478;opacity:.75}
+.xp-p{fill:#B98A5E;stroke:#5a3a24;stroke-width:2;cursor:grab}
+.xp-p.on{stroke:var(--gold);stroke-width:8}
+.xp-p:focus{outline:none}.xp-p:focus-visible{stroke:var(--gold);stroke-width:8}
+.xp-dim{font-size:34px;fill:#a59f95;text-anchor:middle}
+.xp-side{flex:1 1 230px;display:flex;flex-direction:column;gap:9px;min-width:220px}
+.xp-f{display:grid;grid-template-columns:120px 1fr auto;align-items:center;gap:6px;font-size:12.5px}
+.xp-f input{min-width:0}.xp-f small{color:var(--ink2)}
+.xp-tip{margin:0;font-size:12px;line-height:1.45;color:var(--ink2)}

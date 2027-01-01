@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EasyCutList Live Demo</title><meta name="robots" content="noindex"><link rel="icon" href="favicon.png">
+<style>body{margin:0;background:#350D36;color:#fff;font:16px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh}</style></head>
+<body><p>Opening your EasyCutList demo…</p>
+<script>
+(function () {
+  var t = new URLSearchParams(location.search).get('i') || new URLSearchParams(location.hash.slice(1)).get('i') || '';
+  if (/^[A-Za-z0-9_-]{10,64}$/.test(t)) {
+    try { localStorage.setItem('ecl_demo_token', t); localStorage.setItem('ecl_demo_at', String(Date.now())); } catch (e) {}
+    location.replace('/?app=1&demo=' + encodeURIComponent(t));
+  } else document.body.innerHTML = '<p>This demo link is not complete. Please open the full link from WhatsApp.</p>';
+})();
+</script></body></html>

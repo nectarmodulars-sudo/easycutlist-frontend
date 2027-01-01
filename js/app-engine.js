@@ -8,6 +8,7 @@ function calcCost(sheets){
   // Count sheets used per material
   const matSheets={};
   for(const sh of sheets){
+    if(sh.offcutId) continue;            // a saved offcut costs nothing
     matSheets[sh.material]=(matSheets[sh.material]||0)+1;
   }
   let total=0,hasPrice=false;
@@ -31,6 +32,8 @@ const API_URL = (window.location.hostname === 'localhost' || window.location.hos
 async function calculate() {
   if (!stockRows.length) { alert('Add at least one stock sheet.'); return; }
   if (!panelRows.length) { alert('Add at least one panel.'); return; }
+
+  if (typeof handEdited === 'function' && handEdited() && !confirm('RUN makes a new layout. The pieces you moved by hand will be lost. Continue?')) return;
 
   // Material consolidation: offer to combine compound materials before packing
   if (typeof MatConsolidate !== 'undefined' && MatConsolidate.needsPrompt()) {
@@ -81,7 +84,7 @@ async function calculate() {
         label:    s.label || '',
         w:        Math.round(s.l),
         h:        Math.round(s.w),
-        qty:      s.qty,
+        qty:      (+s.qty > 0 ? +s.qty : 0),   // 0 = unlimited
         material: (typeof MatConsolidate !== 'undefined') ? MatConsolidate.mapMaterial(s.material) : s.material,
         grainLocked: s.grainLocked || false,
       })),
@@ -89,6 +92,10 @@ async function calculate() {
       matchMaterial: matchMat,
       allowRotate: true,
     };
+    if (typeof Offcuts !== 'undefined') { const oc = Offcuts.forRun(); if (oc.length) payload.offcuts = oc; }
+    const sig = typeof layoutSig === 'function' ? layoutSig() : '';
+    const nm = m => String(m).trim().toUpperCase();
+    const grainOf = m => !!(payload.stocks.find(s => !matchMat || nm(s.material) === nm(m)) || {}).grainLocked;
 
     const res = await fetch(`${API_URL}/optimize`, {
       method:  'POST',
@@ -112,21 +119,26 @@ async function calculate() {
       W:        s.sheetH,
       material: s.material,
       idx:      s.sheetIndex,
+      kerf,
+      grain:    grainOf(s.material),
+      ...(s.offcutId ? { offcutId: s.offcutId } : {}),
       placed:   s.placed.map(p => ({
         x: p.x, y: p.y, pw: p.pw, ph: p.ph,
         piece: {
           label:    p.label,
           colorIdx: p.colorIdx,
           instance: p.instance,
+          rotated:  !!p.rotated,
           canRotate: true,
         }
       }))
     }));
 
     const unfitted = (data.unfitted || []).map(p => ({
-      label: p.label, l: p.w, w: p.h, material: p.material, qty: 1
+      label: p.label, l: p.w, w: p.h, material: p.material, qty: 1, reason: p.reason
     }));
 
+    if (typeof _lastSig !== 'undefined') _lastSig = sig; window._offcutSaved = (data.summary && data.summary.sheetsSaved) || 0;
     renderResults(sheets, unfitted, scale);
 
     // On mobile, scroll to results automatically

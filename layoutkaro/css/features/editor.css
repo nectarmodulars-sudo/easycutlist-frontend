@@ -1,0 +1,28 @@
+/* LayoutKaro · unit editor */
+/* editor */
+.sheet{background:#FBFAF7;border-radius:8px;overflow:auto}
+.sheet svg{display:block;width:100%;height:auto;min-width:620px}
+.vbtn{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--line);background:transparent;border-radius:8px;padding:8px 10px;cursor:pointer;font-size:13px}
+.vbtn b{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:13px;background:var(--panel2);color:var(--gold);font-size:12px;flex:0 0 auto}
+.vbtn[aria-pressed="true"]{border-color:var(--gold);background:rgba(236,178,46,.08)}
+.vbtn span{color:var(--ink2);font-size:11.5px;display:block}
+@media (max-width:1000px){.g2[style]{grid-template-columns:1fr!important}}
+.ed{display:grid;grid-template-columns:330px minmax(0,1fr);gap:14px}
+@media (max-width:1000px){.ed{grid-template-columns:1fr}}
+.inp{background:var(--purple);border:1px solid var(--purple2);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.inp h3{margin:0;font-size:14px;font-weight:800;letter-spacing:.4px}
+.inp h4{margin:4px 0 0;font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--gold)}
+.f{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;background:rgba(0,0,0,.18);border-radius:8px}
+.f label{font-size:13.5px}
+.f input,.f select{background:#141416;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-family:var(--f-num);font-size:13px;width:120px;text-align:right}
+.f select{font-family:var(--f-ui);text-align:left;width:180px}
+.note{font-size:12px;color:var(--ink2);background:rgba(0,0,0,.18);border-left:3px solid var(--gold);border-radius:6px;padding:8px 10px}
+.note b{color:var(--ink)}
+.vtabs{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line)}
+.vtab{border:1px solid var(--line);background:transparent;color:var(--ink2);font-size:12px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;border-radius:8px;padding:7px 12px;cursor:pointer;min-height:34px}
+.vtab[aria-selected="true"]{border-color:var(--gold);color:var(--gold)}
+.pane{padding:12px;min-width:0;position:relative}
+.elev{background:#FBFAF7;border-radius:8px;overflow-x:auto;display:flex;justify-content:center}
+.elev svg{display:block;width:100%;height:auto;max-height:66vh;min-width:420px}
+.sum{display:flex;gap:16px;flex-wrap:wrap;color:var(--ink2);font-size:12.5px;padding-top:8px}
+.sum b{color:var(--ink)}

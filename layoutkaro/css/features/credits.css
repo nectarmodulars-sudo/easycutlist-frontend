@@ -1,0 +1,21 @@
+/* LayoutKaro · credits + plans */
+/* credits */
+.bal{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px}
+.bal big{font-size:40px;font-weight:800;color:var(--gold);font-family:var(--f-num);line-height:1}
+.packs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:900px){.packs{grid-template-columns:1fr}}
+.pk{position:relative;display:flex;flex-direction:column;gap:8px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.pk.pop{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.pk .badge{position:absolute;top:-10px;left:16px;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:6px;background:var(--gold);color:var(--gold-ink)}
+.pk .badge.bv{background:var(--green);color:#06301F}
+.pk h3{margin:0;font-size:16px}
+.pk .pr{font-size:28px;font-weight:800;font-family:var(--f-num)}
+.pk .pr small{font-size:13px;color:var(--ink2);font-weight:600}
+.pk .per{font-size:12.5px;color:var(--green);font-weight:700}
+.pk ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink2)}
+.pk li::before{content:"✓ ";color:var(--green);font-weight:800}
+.pk .btn{margin-top:auto}
+.secth{margin:20px 0 10px;font-size:14px;font-weight:800;letter-spacing:.4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pay{display:flex;flex-direction:column;gap:8px}
+.pay label{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.pay input{accent-color:var(--gold)}

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="robots" content="noindex">
+<title>Real 3D — EasyCutList</title>
+<link rel="stylesheet" href="js/real3d/r3.css?v=20261225b">
+<!-- Real 3D runs in its own page (opened inside EasyCutList by js/real3d-tab.js).
+     r3-tracker.js  follows the phone's movement from the camera picture
+     r3-app.js      rooms, boxes, catalogue items, saving
+     r3-thumbs.js   small pictures of the standard items -->
+<script>window.ASM3D={reg:{},register:function(c,d){this.reg[String(c).toLowerCase()]=d}}</script>
+<script src="js/rule-engines/manifest.js?v=20261225b"></script>
+<script src="js/asm-gen-engine.js"></script>
+<script src="js/qrcode.js"></script>
+<script src="js/real3d/r3-thumbs.js?v=20261225b"></script>
+<script src="js/real3d/r3-tracker.js?v=20261225b"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head><body>
+<div id="rooms" class="hide"></div><div id="home"><button class="lnk" id="back">← EasyCutList</button><h1>Real 3D</h1><p>Point your phone at a room corner, type the room height, then slide on the floor and pull up a box. Place items from the catalogue, save each room, then edit them in the Cutlist Builder.</p>
+<div id="pc" class="hide"><div id="qr" aria-label="QR code that opens Real 3D on your phone"></div><p>Real 3D works on a phone. Scan this with your phone camera, then sign in with the same account.</p></div>
+<button class="go" id="start">Start Real 3D</button><p id="why"></p><p id="saved"></p>
+<button class="alt" id="demo">Try in a sample room (no camera)</button>
+<p class="sm">For showing clients. Sizes are approximate, so measure with a tape before cutting.</p></div>
+<video id="vid" playsinline muted autoplay></video><div id="gl"></div>
+<div id="ui"><div id="tip" role="status"></div><button id="x" aria-label="Close">✕</button><div id="heard"></div><button id="rb" class="hide">Rooms</button><div id="bar" class="hide"></div><img id="ref" class="hide" alt="The corner used last time"><div id="ask" class="hide"></div><div id="dot" class="hide" style="position:fixed;left:50%;top:50%;width:26px;height:26px;margin:-15px;border:2px solid #ecb22e;border-radius:50%;box-shadow:0 0 0 1px #0008,inset 0 0 0 10px #0000;pointer-events:none"></div>
+<div id="dock">
+ <div class="row" id="scan"><button class="b big on" id="lock">Set corner</button><button class="b big" id="floor">Corner hidden? Floor only</button></div>
+ <div class="row hide" id="xtra"><button class="b" id="addw">＋ Add wall</button><button class="b" id="fixp">Fix position</button><button class="b" id="open">Open doors</button><button class="b" id="str">Straighten</button><button class="b" id="tl" aria-label="Turn left">Turn ↺</button><button class="b" id="tr" aria-label="Turn right">Turn ↻</button><button class="b" id="rh">Room height</button><button class="b" id="near">Room +</button><button class="b" id="far">Room −</button><button class="b" id="again">Start again</button></div>
+ <div class="row hide" id="types"></div>
+ <div class="hide" id="size"></div>
+ <div class="row hide" id="cols"></div>
+ <div class="row hide" id="tools"><button class="b big" id="draw">Floor box</button><button class="b big" id="drawW">Wall box</button><button class="b big" id="items">Items</button><button class="b" id="talk" aria-label="Talk">🎤</button><button class="b" id="undo" aria-label="Undo">↶</button><button class="b" id="more" aria-label="More options">⋯</button></div>
+</div></div>
+<script type="module" src="js/real3d/r3-app.js?v=20261225b"></script>
+</body></html>

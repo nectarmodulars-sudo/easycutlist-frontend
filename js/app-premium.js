@@ -6,17 +6,46 @@ let FEATURE_FLAGS = JSON.parse(localStorage.getItem('ecl_flags')||'{}');
 // Empty for free users. Populated from /my-plan.
 let PLAN_FEATURES = JSON.parse(localStorage.getItem('ecl_plan_features')||'{}');
 
+// Fetch /my-plan with retries. Returns server data, or null if every try failed.
+// A signed-in user getting an anonymous answer (token not ready / expired)
+// refreshes the session and retries instead of accepting 'free'.
+let _planReqSeq = 0;
+async function fetchMyPlan(){
+  for(let attempt = 0; attempt < 4; attempt++){
+    try {
+      const res = await fetch(`${API_URL}/my-plan`, { headers: authHeader(), cache: 'no-store' });
+      if(!res.ok) throw new Error('my-plan ' + res.status);
+      const data = await res.json();
+      if(CURRENT_SESSION && data.loggedIn === false){
+        if(supa){
+          const { data: r } = await supa.auth.refreshSession();
+          if(r && r.session){ CURRENT_SESSION = r.session; CURRENT_USER = r.session.user; }
+        }
+        throw new Error('anonymous answer for signed-in user');
+      }
+      return data;
+    } catch(e){
+      console.warn('[plan] attempt', attempt + 1, e.message);
+      if(attempt < 3) await new Promise(r => setTimeout(r, 2000 * (attempt + 1)));
+    }
+  }
+  return null;
+}
+
 // Fetch plan + flags from server (non-blocking)
 async function fetchPlanAndFlags(){
+  const mySeq = ++_planReqSeq;
   try {
-    const [planRes, flagsRes] = await Promise.all([
-      fetch(`${API_URL}/my-plan`, { headers: authHeader() }),
-      fetch(`${API_URL}/flags`)
+    const [data, flagsRes] = await Promise.all([
+      fetchMyPlan(),
+      fetch(`${API_URL}/flags`).catch(() => null)
     ]);
-    if(planRes.ok){
-      const data = await planRes.json();
+    if(mySeq !== _planReqSeq) return;   // a newer call is in charge; drop this stale answer
+    if(data){
       const {plan, trialExportsUsed, planExpiresAt, trialLimit, features} = data;
       PLAN = plan;
+      PLAN_TIER_ID = data.tierId || null;
+      PLAN_VIA_ASM = !!data.viaAsm;
       PLAN_FEATURES = features || {};
       localStorage.setItem('ecl_plan_features', JSON.stringify(PLAN_FEATURES));
       TRIAL_EXPORTS_USED = trialExportsUsed || 0;
@@ -27,12 +56,25 @@ async function fetchPlanAndFlags(){
       if(planEl) planEl.textContent = (plan||'free').toUpperCase();
       // Show UPGRADE button only for free users who are signed in
       const upgradeBtn = document.getElementById('hdr-upgrade-btn');
-      if(upgradeBtn) upgradeBtn.style.display = (plan && plan !== 'free') ? 'none' : '';
+      // Optimizer-only users still see Upgrade (Cutlist Builder is the next step);
+      // hide it once they have the full software.
+      if(upgradeBtn) upgradeBtn.style.display = hasFullPlan() ? 'none' : '';
       const mobUpgrade = document.getElementById('mob-upgrade-btn');
-      if(mobUpgrade) mobUpgrade.style.display = (plan && plan !== 'free') ? 'none' : '';
+      if(mobUpgrade) mobUpgrade.style.display = hasFullPlan() ? 'none' : '';
     }
+    // A Cutlist Builder (ASM) subscriber already has the full software — even
+    // when their own Optimizer tier is the same or higher (then viaAsm is false).
+    if(CURRENT_USER){
+      try {
+        const st = await fetch(`${API_URL}/asm/payments/status`, { headers: authHeader() });
+        const sj = st.ok ? await st.json() : null;
+        ASM_ACTIVE = !!(sj && sj.active);
+      } catch(e){ /* keep last value */ }
+    } else ASM_ACTIVE = false;
+    const _hide = hasFullPlan() ? 'none' : '';
+    ['hdr-upgrade-btn','mob-upgrade-btn'].forEach(id => { const b = document.getElementById(id); if(b) b.style.display = _hide; });
     updateUpgradeBtn();
-    if(flagsRes.ok){
+    if(flagsRes && flagsRes.ok){
       FEATURE_FLAGS = await flagsRes.json();
       localStorage.setItem('ecl_flags', JSON.stringify(FEATURE_FLAGS));
     }
@@ -42,7 +84,10 @@ async function fetchPlanAndFlags(){
     if(CURRENT_USER){
       const pend = JSON.parse(localStorage.getItem('ecl_pending_buy')||'null');
       // Only honour a recent intent (10 min) to avoid stale reopens.
-      if(pend && pend.tierId && (Date.now() - (pend.t||0) < 600000)){
+      if(pend && pend.asmPlanId && (Date.now() - (pend.t||0) < 600000)){
+        localStorage.removeItem('ecl_pending_buy');
+        setTimeout(()=>{ buyAsm(pend.asmPlanId); }, 400);
+      } else if(pend && pend.tierId && (Date.now() - (pend.t||0) < 600000)){
         localStorage.removeItem('ecl_pending_buy');
         _selectedTier   = pend.tierId;
         _selectedMonths = pend.months || 6;
@@ -110,8 +155,10 @@ function toggleMobNav(){
 function updateUpgradeBtn(){
   const btn = document.getElementById('hdr-upgrade-btn');
   if(!btn) return;
-  btn.style.display = isPro() ? 'none' : '';
+  btn.style.display = hasFullPlan() ? 'none' : '';
 }
+// Full software = Cutlist Builder (ASM Pro), which brings the Optimizer tier with it
+function hasFullPlan(){ return ASM_ACTIVE || (isPro() && PLAN_VIA_ASM); }
 
 function requirePro(featureKey, cb){
   const flagKey = FLAG_KEY_MAP[featureKey] || featureKey;
@@ -135,6 +182,12 @@ let _selectedTier   = null;   // tier_id
 let _selectedMonths = 6;      // duration toggle
 let _tierData       = null;   // { tiers:[], pricing:[] }
 let TRIAL_EXPORTS_USED = 0;
+let PLAN_TIER_ID = null;      // Optimizer tier the user has (own or via ASM)
+let PLAN_VIA_ASM = false;
+let ASM_ACTIVE = false;       // signed-in user has an active Cutlist Builder (ASM) plan     // Optimizer tier comes with their Cutlist Builder plan
+let _asmPlans  = [];          // [{id, months, price (₹), label}] from /asm/payments/plans
+let _asmStatus = null;        // { active, expiresAt } for the signed-in user
+let _asmCoupon = null;        // { code, finals: { planId: final ₹ } } after Apply
 let TRIAL_LIMIT = 3;
 let PLAN_EXPIRES_AT = null;
 
@@ -158,7 +211,8 @@ async function openPricing(featureName=''){
   // Login is only required at Buy (see startPayment).
   const sub = document.getElementById('pricing-sub');
   if(featureName && sub) sub.textContent = `"${featureName}" is a Pro feature. Choose a plan to unlock it.`;
-  else if(sub) sub.textContent = 'Choose the plan that fits you. Cancel anytime.';
+  else if(sub) sub.textContent = 'Pick what you need. Cancel anytime.';
+  _pmProduct = featureName ? 'opt' : 'asm';
   document.getElementById('pricing-modal').style.display = 'flex';
   await loadPricing();
 }
@@ -169,19 +223,45 @@ function closePricing(){
 
 async function loadPricing(){
   try {
-    const res = await fetch(`${API_URL}/tiers`);
+    // Optimizer tiers + Cutlist Builder (ASM) plans + the user's ASM status, together
+    const [res, asmRes, stRes] = await Promise.all([
+      fetch(`${API_URL}/tiers`),
+      fetch(`${API_URL}/asm/payments/plans`).catch(() => null),
+      CURRENT_USER ? fetch(`${API_URL}/asm/payments/status`, { headers: authHeader() }).catch(() => null) : null,
+    ]);
     if(!res.ok) return;
     _tierData = await res.json();
+    try { const a = asmRes && asmRes.ok ? await asmRes.json() : null; _asmPlans = (a && a.plans) || []; } catch(e){ _asmPlans = []; }
+    try { _asmStatus = stRes && stRes.ok ? await stRes.json() : null; } catch(e){ _asmStatus = null; }
     if(!_tierData.tiers || !_tierData.tiers.length) return;
 
-    // Available durations (from pricing rows), ascending
-    const months = [...new Set((_tierData.pricing||[]).map(p => p.months))].sort((a,b)=>a-b);
-    if(!months.length) return;
-    if(!months.includes(_selectedMonths)) _selectedMonths = months.includes(6) ? 6 : months[0];
-
-    renderDurationToggle(months);
-    renderTierColumns();
+    const months = _pmMonths();
+    if(months.length && !months.includes(_selectedMonths)) _selectedMonths = months.includes(6) ? 6 : months[0];
+    renderPricing();
   } catch(e){ console.error('loadPricing:', e); }
+}
+
+// ── Upgrade popup: product switch (Cutlist Builder | Optimizer), then cards ──
+let _pmProduct = 'asm';           // 'asm' | 'opt'
+function setPricingProduct(p){ _pmProduct = p === 'opt' ? 'opt' : 'asm'; renderPricing(); }
+function _pmMonths(){ return [...new Set((_tierData.pricing||[]).map(p => p.months))].sort((a,b)=>a-b); }
+
+function renderPricing(){
+  const pt = document.getElementById('pricing-product-toggle');
+  const hasAsm = _asmPlans.length > 0;
+  if(!hasAsm) _pmProduct = 'opt';
+  if(pt) pt.innerHTML = hasAsm
+    ? `<button class="${_pmProduct==='asm'?'on':''}" onclick="setPricingProduct('asm')">Cutlist Builder</button><button class="${_pmProduct==='opt'?'on':''}" onclick="setPricingProduct('opt')">Optimizer</button>`
+    : '';
+  const note = document.getElementById('pricing-prod-note');
+  if(note) note.innerHTML = _pmProduct === 'asm'
+    ? 'Full software — ready furniture items → cutlist → 3D → quotation. <b>Optimizer ' + esc(((_tierData.tiers||[])[0]||{}).name || 'Pro Max') + ' included.</b>'
+    : '<b>Optimizer only</b> — arranges your panels on sheets. Does not include Cutlist Builder.';
+  const months = _pmMonths();
+  const dur = document.getElementById('pricing-duration-toggle');
+  if(dur) dur.style.display = _pmProduct === 'opt' && months.length > 1 ? '' : 'none';
+  if(_pmProduct === 'opt') renderDurationToggle(months);
+  renderTierColumns();
 }
 
 function renderDurationToggle(months){
@@ -189,15 +269,13 @@ function renderDurationToggle(months){
   if(!el) return;
   const lbl = m => m === 12 ? '1 Year' : (m + ' Months');
   el.innerHTML = months.map(m =>
-    `<button class="dur-btn${m===_selectedMonths?' active':''}" onclick="setDuration(${m})">${lbl(m)}</button>`
+    `<button class="${m===_selectedMonths?'on active':''}" onclick="setDuration(${m})">${lbl(m)}</button>`
   ).join('');
 }
 
 function setDuration(m){
   _selectedMonths = m;
-  const months = [...new Set((_tierData.pricing||[]).map(p => p.months))].sort((a,b)=>a-b);
-  renderDurationToggle(months);
-  renderTierColumns();
+  renderPricing();
 }
 
 function priceFor(tierId, months){
@@ -205,37 +283,63 @@ function priceFor(tierId, months){
   return row ? Number(row.price_inr) : null;
 }
 
+const _inr = n => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+const _durName = m => m === 12 ? '12 Months' : m + ' Months';
+
 function renderTierColumns(){
   const wrap = document.getElementById('pricing-tiers');
   if(!wrap) return;
   const tiers = _tierData.tiers || [];
+  const topTier = tiers[0] || {};
 
-  // Default selection = highest-rank tier that has a price for this duration
+  if(_pmProduct === 'asm'){
+    // ── Cutlist Builder: one card per duration, longest = best value ──
+    const asmOn = !!(_asmStatus && _asmStatus.active);
+    const plans = _asmPlans.slice().sort((a,b) => a.months - b.months);
+    const best = plans.length > 1 ? plans[plans.length-1].id : null;
+    const feats = ['All furniture items in the catalogue','Auto cutlist from sizes','3D view + elevations','Quotation and PDF export',
+      'Unlimited projects, saved to cloud','Optimizer ' + esc(topTier.name || 'Pro Max') + ' included','Priority support'];
+    wrap.innerHTML = plans.map(p => {
+      const fin = _asmCoupon && _asmCoupon.finals[p.id] != null ? _asmCoupon.finals[p.id] : null;
+      const pay = fin != null ? fin : p.price;
+      const isBest = p.id === best;
+      const btn = asmOn
+        ? `<button class="pm-btn" disabled>✓ Active${_asmStatus.expiresAt ? ' till ' + new Date(_asmStatus.expiresAt).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'2-digit'}) : ''}</button>`
+        : `<button class="pm-btn${isBest?' gold':''}" onclick="buyAsm('${esc(p.id)}')">Choose plan</button>`;
+      return `<div class="pm-card${isBest?' best':''}">
+        ${isBest ? '<span class="pm-pill">Best value</span>' : ''}
+        <div class="pm-name">ASM Pro — ${_durName(p.months)}</div>
+        <div class="pm-price">${fin != null ? `<s>${_inr(p.price)}</s>` : ''}${_inr(pay)}</div>
+        <div class="pm-per">${_inr(pay / (p.months||1))}/month${fin != null ? ' · <b class="pm-cpn">' + esc(_asmCoupon.code) + '</b>' : ''}</div>
+        <ul class="pm-feats">${feats.map(f => `<li>${f}</li>`).join('')}</ul>
+        ${btn}
+      </div>`;
+    }).join('');
+    return;
+  }
+
+  // ── Optimizer only: tiers for the chosen duration ──
   if(!_selectedTier || !priceFor(_selectedTier, _selectedMonths)){
     const firstPriced = tiers.find(t => priceFor(t.tier_id, _selectedMonths) != null);
     _selectedTier = firstPriced ? firstPriced.tier_id : (tiers[0] && tiers[0].tier_id);
   }
-
-  wrap.innerHTML = tiers.map(t => {
+  const myTier = tiers.find(x => x.tier_id === PLAN_TIER_ID);
+  wrap.innerHTML = tiers.map((t, ti) => {
     const price = priceFor(t.tier_id, _selectedMonths);
-    const feats = t.features || {};
-    const sel = (t.tier_id === _selectedTier) ? ' selected' : '';
-    const badge = t.badge ? `<div class="tier-badge">${esc(t.badge)}</div>` : '';
-    const priceHtml = price != null
-      ? `₹${price.toLocaleString('en-IN')}<span>/${_selectedMonths===12?'yr':_selectedMonths+'mo'}</span>`
-      : '<span style="font-size:13px;color:var(--sl-text2)">Not available</span>';
-    const featRows = TIER_FEATURE_LIST.map(f => {
-      const on = feats[f[0]] === true;
-      return `<div class="tier-feat ${on?'on':'off'}">${on?'✓':'✗'} ${f[1]}</div>`;
-    }).join('');
-    const disabled = price == null ? ' disabled' : '';
-    return `<div class="tier-col${sel}" id="tier-${t.tier_id}" onclick="selectTier('${t.tier_id}')">
-      ${badge}
-      <div class="tier-name">${esc(t.name)}</div>
-      ${t.subtitle?`<div class="tier-sub">${esc(t.subtitle)}</div>`:''}
-      <div class="tier-price">${priceHtml}</div>
-      <div class="tier-feats">${featRows}</div>
-      <button class="tier-buy"${disabled} onclick="event.stopPropagation();selectTier('${t.tier_id}');startPayment()">Buy now</button>
+    const f = t.features || {};
+    const mine = PLAN === 'pro' && PLAN_TIER_ID === t.tier_id;
+    const covered = !mine && PLAN === 'pro' && PLAN_VIA_ASM && myTier && (Number(t.rank)||0) <= (Number(myTier.rank)||0);
+    const isBest = !!t.badge;
+    const btn = mine ? `<button class="pm-btn" disabled>${PLAN_VIA_ASM ? '✓ Included with Cutlist Builder' : '✓ Your plan'}</button>`
+      : covered ? `<button class="pm-btn" disabled>Covered by your plan</button>`
+      : `<button class="pm-btn${isBest?' gold':''}"${price == null ? ' disabled' : ''} onclick="selectTier('${t.tier_id}');startPayment()">Choose plan</button>`;
+    return `<div class="pm-card${isBest?' best':''}" id="tier-${t.tier_id}">
+      ${t.badge ? `<span class="pm-pill">${esc(t.badge)}</span>` : ''}
+      <div class="pm-name">${esc(t.name)} — ${_durName(_selectedMonths)}</div>
+      <div class="pm-price">${price != null ? _inr(price) : '<span class="pm-na">Not available</span>'}</div>
+      <div class="pm-per">${price != null ? _inr(price / _selectedMonths) + '/month' : '&nbsp;'}${t.subtitle ? ' · ' + esc(t.subtitle) : ''}</div>
+      <ul class="pm-feats">${TIER_FEATURE_LIST.map(x => `<li class="${f[x[0]] === true ? '' : 'off'}">${x[1]}</li>`).join('')}</ul>
+      ${btn}
     </div>`;
   }).join('');
 }
@@ -245,6 +349,57 @@ function selectTier(tierId){
   document.querySelectorAll('#pricing-tiers .tier-col').forEach(el => {
     el.classList.toggle('selected', el.id === 'tier-'+tierId);
   });
+}
+
+// Cutlist Builder (ASM Pro) purchase from the shared pricing popup
+function buyAsm(planId){
+  if(!planId) return;
+  if(!CURRENT_USER){
+    try { localStorage.setItem('ecl_pending_buy', JSON.stringify({ asmPlanId: planId, t: Date.now() })); } catch(e){}
+    signInGoogle();
+    return;
+  }
+  closePricing();
+  // a coupon applied in this popup goes with the order (re-checked on the server)
+  if(window.ASMPricing && ASMPricing.setCoupon) ASMPricing.setCoupon(_asmCoupon && _asmCoupon.finals[planId] != null ? _asmCoupon.code : '');
+  if(typeof ASMModule !== 'undefined' && ASMModule.startASMPayment) ASMModule.startASMPayment(planId);
+}
+
+// Coupon box in the Upgrade popup. Coupons are for Cutlist Builder plans:
+// check the code against every ASM plan and re-price the card.
+async function applyPricingCoupon(){
+  const inp = document.getElementById('pricing-coupon-in');
+  const msg = document.getElementById('pricing-coupon-msg');
+  const code = (inp && inp.value || '').trim().toUpperCase();
+  const say = (t, ok) => { if(msg){ msg.textContent = t; msg.style.color = ok === true ? '#2EB67D' : ok === false ? '#E01E5A' : 'var(--sl-text3)'; } };
+  if(!code){ _asmCoupon = null; say(''); renderPricing(); return; }
+  if(!_asmPlans.length){ say('Coupons apply to Cutlist Builder plans', false); return; }
+  say('Checking…');
+  const finals = {}; let reason = '';
+  await Promise.all(_asmPlans.map(async p => {
+    try {
+      const r = await fetch(`${API_URL}/asm/payments/validate-coupon`, {
+        method:'POST', headers: Object.assign({'Content-Type':'application/json'}, CURRENT_USER ? authHeader() : {}),
+        body: JSON.stringify({ code, planId: p.id, email: (CURRENT_USER && CURRENT_USER.email) || '' })
+      });
+      const d = await r.json();
+      if(d.valid) finals[p.id] = Number(d.finalPrice);
+      else reason = d.reason || d.error || reason;
+    } catch(e){ reason = reason || 'Could not check the coupon'; }
+  }));
+  if(Object.keys(finals).length){
+    _asmCoupon = { code, finals };
+    const ok = _asmPlans.filter(p => finals[p.id] != null);
+    say('✓ ' + code + ' applied' + (ok.length < _asmPlans.length ? ' — valid for ' + ok.map(p => _durName(p.months)).join(', ') : ' to Cutlist Builder'), true);
+    _pmProduct = 'asm';                    // coupons are for Cutlist Builder: show it
+  } else { _asmCoupon = null; say(reason || 'Invalid coupon', false); }
+  renderPricing();
+}
+// "Have a coupon?" — the ASM checkout popup has the coupon field
+function openAsmCoupon(){
+  if(!CURRENT_USER){ signInGoogle(); return; }
+  closePricing();
+  if(typeof ASMModule !== 'undefined' && ASMModule.showASMCheckout) ASMModule.showASMCheckout();
 }
 
 async function startPayment(){
@@ -288,7 +443,7 @@ async function startPayment(){
       prefill:     { email: CURRENT_USER.email || '' },
       theme:       { color: '#3F0E40' },
       handler: async function(response){
-        await verifyPayment(response, order.orderId);
+        await verifyPayment(response, order.orderId, order);
       },
     });
     rzp.open();
@@ -297,7 +452,7 @@ async function startPayment(){
   }
 }
 
-async function verifyPayment(response, orderId){
+async function verifyPayment(response, orderId, order){
   try {
     const res = await fetch(`${API_URL}/payments/verify`, {
       method:'POST',
@@ -315,6 +470,7 @@ async function verifyPayment(response, orderId){
     if(!res.ok) throw new Error(result.error || 'Verification failed');
 
     // Success — update local state
+    if(window.ECLPixel) ECLPixel.track('Purchase', { value: ((order && order.amount) || 0) / 100, currency: (order && order.currency) || 'INR', content_name: 'Optimizer ' + _selectedTier + ' ' + _selectedMonths + 'm' });
     PLAN = 'pro';
     PLAN_EXPIRES_AT = result.expiresAt;
     localStorage.setItem('ecl_plan', 'pro');

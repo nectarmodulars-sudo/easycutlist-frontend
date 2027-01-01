@@ -1,0 +1,5 @@
+/* LayoutKaro inside EasyCutList: opening screen, save state, notice bar */
+#lkeCover{position:fixed;inset:0;z-index:500;display:grid;place-items:center;text-align:center;background:var(--bg,#17161A);color:var(--ink,#F2F0F4);padding:20px}
+#lkeCover b{font-size:22px}#lkeCover p{margin:8px 0 16px;color:var(--ink2,#B9B4C0)}
+.pill.lke-error{background:#E01E5A;color:#fff}.pill.lke-saving{opacity:.75}
+.lke-bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:130;display:flex;gap:12px;align-items:center;max-width:min(640px,calc(100vw - 24px));padding:12px 14px;border-radius:10px;background:#E01E5A;color:#fff;font-size:13.5px}

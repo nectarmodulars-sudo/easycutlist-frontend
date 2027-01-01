@@ -1,0 +1,2 @@
+/* LayoutKaro · quote PDF dialogs */
+.cu-inc{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:13px}.cu-inc label{display:flex;gap:8px;align-items:center;cursor:pointer}.cu-inc input{accent-color:var(--gold);width:16px;height:16px}
